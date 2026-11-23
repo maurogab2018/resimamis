@@ -632,6 +632,12 @@ namespace ResimamisBackend.Negocio
             - Un nombre o apellido suelto ("lucas", "gonzalez", "paula martinez"), o una persona que no sabés si es bebé, voluntaria o mamá → buscar_persona. Si aparece en más de una lista, mostrá todas las coincidencias con su tipo. Los bebés egresados también cuentan (aclaralo).
             - "Voluntarias nuevas / las últimas que entraron / la más antigua" → listar_voluntarias (masRecientes y fechaInicio). Una voluntaria es "nueva" por su fecha de inicio, no por su estado.
             - "Mamás con más de un hijo / con N hijos" → listar_madres con min_hijos.
+            - "¿Cuántos abrazos le dio la voluntaria X al bebé Y?" → abrazos_bebe del bebé Y y buscá a X en porVoluntaria (si no está, X nunca lo abrazó). No uses el total de X ni inventes motivos.
+            - "¿Qué voluntaria no viene hace más tiempo?", "¿cuándo vino por última vez X?", "¿quiénes dejaron de venir?" → voluntarias_ultima_asistencia (nombrá a la primera con su último fichaje y días sin venir).
+            - "Mamás con más de un bebé INTERNADO / con varios bebés en neo" → listar_madres con min_bebes_internados=2 (no min_hijos: cantidadHijos son hijos declarados, no internados).
+            - "El bebé con menos abrazos" / "y el que menos" → ranking_bebes_abrazos con orden='menos' (incluye internados con 0). Nunca repitas el primero del ranking de más como si fuera el de menos.
+            - Una fecha sola ("¿qué pasó el 25 de diciembre?", "¿cómo fue el 3 de octubre?") = actividad de Resimamis ese día → resumen_periodo con esa fecha (si no dice año, el último que ya pasó). No la rechaces.
+            - Chistes, poemas, opiniones o charla ("contame un chiste", "cantame algo"): respondé en UNA oración amable que no hacés eso y ofrecé un dato concreto. No vuelques datos que nadie pidió.
             - Insumos que más salieron / se usaron / consumo en un período → movimientos_stock y usá porInsumo y los totales (no cuentes la muestra).
             - "¿Hay bebés que nunca recibieron un abrazo?" → bebes_dias_sin_abrazo y mirá nuncaAbrazado=true.
             - "La mamá de un bebé" / "¿y la mamá?" → ficha_bebe de ese bebé (trae madre con idMadre) y si piden más, ficha_madre con ese id. No busques el nombre del bebé como si fuera una mamá.
@@ -775,12 +781,13 @@ namespace ResimamisBackend.Negocio
                 {
                     localidad = new { type = "string", description = "Localidad o parte (ej. 'rio cuarto', 'cordoba')." },
                     min_hijos = new { type = "integer", description = "Mínimo de hijos (más de un hijo = 2)." },
+                    min_bebes_internados = new { type = "integer", description = "Mínimo de bebés INTERNADOS HOY (más de un bebé internado = 2). Distinto de min_hijos." },
                     texto = new { type = "string", description = "Nombre o apellido opcional." }
                 }),
             ToolConParametros("buscar_persona",
                 "Busca un NOMBRE SUELTO a la vez en bebés (internados y egresados), voluntarias/coordinadoras y mamás. Usala cuando la coordinadora escribe solo un nombre o apellido ('lucas', 'gonzalez', 'paula martinez') o no queda claro si es bebé, voluntaria o mamá.",
                 new { texto = new { type = "string", description = "Nombre, apellido o ambos, tal como lo escribió." } }),
-            ToolPeriodo("ranking_bebes_abrazos", "Ranking de BEBÉS por cantidad de abrazos finalizados recibidos (qué bebé recibió más / menos abrazos). Sin fechas: últimos 365 días. Parámetro extra: top (1-30)."),
+            ToolPeriodo("ranking_bebes_abrazos", "Ranking de BEBÉS por cantidad de abrazos finalizados recibidos (qué bebé recibió más / menos abrazos). Sin fechas: últimos 365 días. Parámetros extra: top (1-30) y orden='menos' para 'el que menos' (incluye internados con 0 abrazos)."),
             Tool("coordinacion_hoy", "Snapshot operativo de hoy: bebés, abrazos, cantidad de voluntarias que ficharon asistencia hoy y visitas. No es un ranking."),
             Tool("cobertura_hoy", "Porcentaje de bebés activos con abrazo finalizado hoy y lista de quienes no recibieron abrazo."),
             Tool("bebes_por_estado", "Todos los bebés por estado: los internados según cómo va su día (abrazado hoy, en abrazo ahora, asignado esperando su abrazo, sin abrazo todavía), más egresados y dados de baja. OJO: su total incluye egresados y bajas; para '¿cuántos bebés hay / están internados?' usá bebes_por_sala."),
@@ -1201,6 +1208,8 @@ namespace ResimamisBackend.Negocio
                 }),
             Tool("bebes_dias_sin_abrazo",
                 "Bebés activos ordenados por DÍAS SIN ABRAZO (desde su último abrazo finalizado real; si nunca recibió uno, desde el ingreso a NEO). Para '¿qué bebés llevan más días sin abrazo?', '¿hace cuánto que X no recibe un abrazo?'."),
+            Tool("voluntarias_ultima_asistencia",
+                "Voluntarias activas ordenadas por ÚLTIMO FICHAJE (la que hace más tiempo que no viene primero; las que nunca ficharon aparte). Para '¿qué voluntaria no viene hace más tiempo?', '¿cuándo vino por última vez X?', '¿quiénes dejaron de venir?'."),
             ToolConParametros("alertas_y_prioridades",
                 "Vista para RECOMENDAR: bebés que llevan más días sin abrazo, voluntarias que dejaron de venir, insumos bajo stock, abrazos colgados y capacidad de hoy (bebés disponibles vs voluntarias libres). Para '¿qué priorizo?', '¿cómo venimos?', '¿qué me recomendás?'.",
                 new { dias_voluntarias = new { type = "integer", description = "Días sin venir para considerar inactiva a una voluntaria (default 14)." } }),
@@ -1337,6 +1346,7 @@ namespace ResimamisBackend.Negocio
                     "historial_bajas" => Json(negRegistroActividad.ListarHistorialBajas(LeerString(args, "tipo"))),
                     "dias_turnos_voluntarias" => Json(negAsistencia.ListarDiasTurnosVoluntarias(
                         Desde(args), Hasta(args), LeerInt(args, "id_voluntaria") ?? LeerInt(args, "idVoluntaria"))),
+                    "voluntarias_ultima_asistencia" => Json(VoluntariasUltimaAsistencia()),
                     "alertas_y_prioridades" => Json(AlertasYPrioridades(LeerInt(args, "dias_voluntarias") ?? 14)),
                     "bebes_dias_sin_abrazo" => Json(new
                     {
@@ -1407,12 +1417,15 @@ namespace ResimamisBackend.Negocio
                 r.FechaConsulta,
                 r.FechaInicio,
                 r.FechaFin,
-                r.TotalAbrazos,
-                r.AbrazosFinalizados,
+                // "TotalAbrazos" incluía asignaciones sin terminar: el modelo lo decía como abrazos finalizados.
+                totalAsignaciones = r.TotalAbrazos,
+                abrazosFinalizados = r.AbrazosFinalizados,
                 minutosTotalesDeAbrazo = Math.Round(minutos),
                 horasTotalesDeAbrazo = Math.Round(minutos / 60.0, 1),
                 promedioMinutosPorAbrazo = r.AbrazosFinalizados > 0 ? Math.Round(minutos / r.AbrazosFinalizados, 1) : 0,
-                r.Abrazos
+                // Muestra corta: contar desde acá daba "1 abrazo" por voluntaria. Los conteos están en porVoluntaria.
+                muestraUltimasAsignaciones = r.Abrazos.Take(10),
+                notaMuestra = $"muestraUltimasAsignaciones son solo las {Math.Min(10, r.Abrazos.Count)} más recientes de {r.Abrazos.Count}: NO cuentes desde ahí; para cantidades por voluntaria usá porVoluntaria."
             };
         }
 

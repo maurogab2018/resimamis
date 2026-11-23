@@ -99,6 +99,85 @@ public class NegAsistenteHerramientasTests
     }
 
     [Fact]
+    public async Task RankingBebesConOrdenMenos_SoloInternadosEIncluyeLosSinAbrazos()
+    {
+        var db = TestDb.Crear();
+        var ayer = DateTime.UtcNow.AddDays(-1);
+        db.BEBE.AddRange(
+            new BEBE { ID = 1, nombre = "Muchos", apellido = "Abrazos" },
+            new BEBE { ID = 2, nombre = "Uno", apellido = "Solo" },
+            new BEBE { ID = 3, nombre = "Ninguno", apellido = "Todavia" },
+            new BEBE { ID = 4, nombre = "Ya", apellido = "Egresado", FechaSalida = ayer });
+        for (var i = 0; i < 3; i++)
+            db.ASIGNACION.Add(new ASIGNACION { idBebe = 1, idVoluntaria = 1, fechaHoraAsignacion = ayer, fechaHoraInicio = ayer, fechaHoraFin = ayer.AddMinutes(20) });
+        db.ASIGNACION.Add(new ASIGNACION { idBebe = 2, idVoluntaria = 1, fechaHoraAsignacion = ayer, fechaHoraInicio = ayer, fechaHoraFin = ayer.AddMinutes(20) });
+        db.ASIGNACION.Add(new ASIGNACION { idBebe = 4, idVoluntaria = 1, fechaHoraAsignacion = ayer, fechaHoraInicio = ayer, fechaHoraFin = ayer.AddMinutes(20) });
+        db.SaveChanges();
+        var openAi = new OpenAiGuion(() => Herramienta("ranking_bebes_abrazos", "{\"orden\":\"menos\",\"periodo\":\"ultimos_7\"}"), () => Texto("listo"));
+
+        await Crear(openAi, db).Preguntar(Dni, new AsistentePreguntaRequest { Pregunta = "que bebe tiene menos abrazos" });
+
+        var resultado = ResultadoHerramienta(openAi);
+        Assert.True(resultado.IndexOf("Ninguno") >= 0 && resultado.IndexOf("Ninguno") < resultado.IndexOf("Uno Solo"));
+        Assert.True(resultado.IndexOf("Uno Solo") < resultado.IndexOf("Muchos"));
+        Assert.DoesNotContain("Ya Egresado", resultado.Substring(resultado.IndexOf("\"role\":\"tool\"")));
+    }
+
+    [Fact]
+    public async Task UltimaAsistencia_PrimeroLaQueHaceMasQueNoViene()
+    {
+        var db = TestDb.Crear();
+        db.VOLUNTARIA.AddRange(
+            new VOLUNTARIA { IdVoluntaria = 1, Nombre = "Reciente", Apellido = "Uno", Mail = "a@a" },
+            new VOLUNTARIA { IdVoluntaria = 2, Nombre = "Lejana", Apellido = "Dos", Mail = "b@b" },
+            new VOLUNTARIA { IdVoluntaria = 3, Nombre = "Nunca", Apellido = "Tres", Mail = "c@c" },
+            new VOLUNTARIA { IdVoluntaria = 4, Nombre = "DadaDeBaja", Apellido = "Cuatro", Mail = "d@d", FechaFin = DateTime.UtcNow.AddDays(-100) });
+        db.ASISTENCIA.AddRange(
+            new ASISTENCIA { IdVoluntaria = 1, FechaHoraIngreso = DateTime.UtcNow.AddDays(-2) },
+            new ASISTENCIA { IdVoluntaria = 2, FechaHoraIngreso = DateTime.UtcNow.AddDays(-40) },
+            new ASISTENCIA { IdVoluntaria = 2, FechaHoraIngreso = DateTime.UtcNow.AddDays(-30) },
+            new ASISTENCIA { IdVoluntaria = 4, FechaHoraIngreso = DateTime.UtcNow.AddDays(-200) });
+        db.SaveChanges();
+        var openAi = new OpenAiGuion(() => Herramienta("voluntarias_ultima_asistencia", "{}"), () => Texto("listo"));
+
+        await Crear(openAi, db).Preguntar(Dni, new AsistentePreguntaRequest { Pregunta = "que voluntaria no viene hace mas tiempo" });
+
+        var resultado = ResultadoHerramienta(openAi);
+        var tool = resultado.Substring(resultado.IndexOf("voluntarias_por_ultimo_fichaje"));
+        Assert.True(tool.IndexOf("Lejana") >= 0 && tool.IndexOf("Lejana") < tool.IndexOf("Reciente"));
+        Assert.Contains("\"diasSinVenir\":30", tool);
+        Assert.Contains("Nunca Tres", tool.Substring(tool.IndexOf("nuncaFicharon")));
+        Assert.DoesNotContain("DadaDeBaja", tool);
+    }
+
+    [Fact]
+    public async Task ListarMadres_DistingueHijosDeBebesInternados()
+    {
+        var db = TestDb.Crear();
+        db.BEBE.AddRange(
+            new BEBE { ID = 1, nombre = "A", apellido = "X", IdMadre = 1 },
+            new BEBE { ID = 2, nombre = "B", apellido = "X", IdMadre = 1 },
+            new BEBE { ID = 3, nombre = "C", apellido = "Y", IdMadre = 2, FechaSalida = DateTime.UtcNow.AddDays(-3) },
+            new BEBE { ID = 4, nombre = "D", apellido = "Y", IdMadre = 2 });
+        db.SaveChanges();
+        var madres = new Mock<INegMadres>();
+        madres.Setup(m => m.listarMadres()).Returns(new List<MADRE>
+        {
+            new() { IdMadre = 1, Nombre = "Laura", Apellido = "Pérez", CantidadHijos = 2 },
+            new() { IdMadre = 2, Nombre = "Sol", Apellido = "Ríos", CantidadHijos = 4 },
+        });
+        var openAi = new OpenAiGuion(() => Herramienta("listar_madres", "{\"min_bebes_internados\":2}"), () => Texto("listo"));
+
+        await Crear(openAi, db, madres: madres.Object).Preguntar(Dni, new AsistentePreguntaRequest { Pregunta = "cuantas madres tienen mas de un bebe internado" });
+
+        var resultado = ResultadoHerramienta(openAi);
+        Assert.Contains("Laura", resultado);
+        Assert.Contains("\"bebesInternados\":2", resultado);
+        Assert.DoesNotContain("Ríos", resultado.Substring(resultado.IndexOf("\"role\":\"tool\"")));
+        Assert.Contains("\"total\":1", resultado);
+    }
+
+    [Fact]
     public async Task ListarMadres_NoMandaDniNiTelefono()
     {
         var madres = new Mock<INegMadres>();
@@ -313,6 +392,19 @@ public class NegAsistenteHerramientasTests
 
         Assert.Equal("Hoy no hay tareas asignadas.", r.Respuesta);
         Assert.Contains("tareas_periodo", r.HerramientasUsadas);
+    }
+
+    [Fact]
+    public async Task FechaSuelta_NoSeRechazaComoTemaAjeno()
+    {
+        var openAi = new OpenAiGuion(
+            () => Texto("Solo puedo ayudarte con información relacionada a Resimamis."),
+            () => Herramienta("resumen_periodo", "{\"fecha_desde\":\"2025-12-25\",\"fecha_hasta\":\"2025-12-25\"}"),
+            () => Texto("El 25 de diciembre de 2025 no hubo abrazos."));
+
+        var r = await Crear(openAi).Preguntar(Dni, new AsistentePreguntaRequest { Pregunta = "que paso el 25 de diciembre" });
+
+        Assert.Contains("resumen_periodo", r.HerramientasUsadas);
     }
 
     [Theory]

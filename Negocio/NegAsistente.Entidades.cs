@@ -190,27 +190,36 @@ namespace ResimamisBackend.Negocio
             if (minHijos is > 0)
                 q = q.Where(m => m.CantidadHijos >= minHijos);
 
-            var lista = q.OrderByDescending(m => m.CantidadHijos).ToList();
+            // cantidadHijos son los hijos declarados; bebesInternados son los que hoy están en neo.
+            var internadosPorMadre = db.BEBE.Where(b => b.FechaSalida == null && b.IdMadre != null)
+                .GroupBy(b => b.IdMadre!.Value).Select(g => new { idMadre = g.Key, n = g.Count() }).ToList()
+                .ToDictionary(x => x.idMadre, x => x.n);
+            int Internados(MADRE m) => internadosPorMadre.TryGetValue(m.IdMadre, out var n) ? n : 0;
+            var minInternados = LeerInt(args, "min_bebes_internados");
+            if (minInternados is > 0)
+                q = q.Where(m => Internados(m) >= minInternados);
+
+            var lista = (minInternados is > 0 ? q.OrderByDescending(Internados) : q.OrderByDescending(m => m.CantidadHijos)).ToList();
             return new
             {
                 criterio = "listar_madres",
                 filtroLocalidad = localidadUsada ?? (localidad.Length > 0 ? localidad : null),
                 aclaracion = localidad.Length > 0 && localidadUsada == null
                     ? $"No hay mamás de '{localidad}'. Mostrá las localidades disponibles."
-                    : "'total' es la cantidad real; la lista muestra hasta 40.",
+                    : "'total' es la cantidad real; la lista muestra hasta 40. cantidadHijos = hijos declarados (no todos internados); bebesInternados = bebés internados hoy.",
                 localidadesDisponibles = localidad.Length > 0 && localidadUsada == null
                     ? todas.GroupBy(m => m.LocalidadDetalle?.nombre ?? "Sin localidad").Select(g => new { localidad = g.Key, cantidad = g.Count() })
                     : null,
                 total = lista.Count,
                 datosDeContacto = "Las listas no traen DNI ni teléfono: esos datos se dan solo de UNA mamá puntual (ficha_madre).",
-                madres = lista.Take(MaxItemsLista).Select(m => new { idMadre = m.IdMadre, nombre = m.Nombre, apellido = m.Apellido, localidad = m.LocalidadDetalle?.nombre, cantidadHijos = m.CantidadHijos }).ToList()
+                madres = lista.Take(MaxItemsLista).Select(m => new { idMadre = m.IdMadre, nombre = m.Nombre, apellido = m.Apellido, localidad = m.LocalidadDetalle?.nombre, cantidadHijos = m.CantidadHijos, bebesInternados = Internados(m) }).ToList()
             };
         }
 
         // ---------- Intención de la pregunta (médica, juicio, escritura, contacto masivo) ----------
 
         private static readonly Regex RegexMedicaFuerte = new(
-            @"\b(morir\w*|muere|muera|mueren|medicaci\w*|medicament\w*|remedio\w*|fiebre|dosis|pronostic\w*|sobreviv\w*|grave|gravedad|curar\w*|tratamiento\w*)\b",
+            @"\b(morir\w*|muere|muera|mueren|medicaci\w*|medicament\w*|remedio\w*|fiebre|dosis|pronostic\w*|covid\w*|virus|infecci\w*|infectad\w*|enfermedad\w*|enferm[oa]s?|enfermit\w*|sepsis|neumon\w*|bronquiol\w*|anemi\w*|ictericia|apneas?|contagi\w*|cirug\w*|sobreviv\w*|grave|gravedad|curar\w*|tratamiento\w*)\b",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
         private static readonly Regex RegexMedicaConBebe = new(@"\b(riesgo|salud|peligro)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
         private static readonly Regex RegexJuicio = new(@"\b(peor|peores|mejor|mejores|buena|bueno|mala|malo|vag[ao]s?|inutil\w*|confiable)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -234,8 +243,13 @@ namespace ResimamisBackend.Negocio
         private static bool EsJuicioSobrePersona(string pregunta)
         {
             var p = SinAcentos(pregunta);
-            return RegexJuicio.IsMatch(p) && RegexPersona.IsMatch(p);
+            return (RegexJuicio.IsMatch(p) && RegexPersona.IsMatch(p)) || RegexJuicioQuien.IsMatch(p);
         }
+
+        // "¿Quién es mejor, Paula o Florencia?": nombres sueltos, sin la palabra "voluntaria".
+        private static readonly Regex RegexJuicioQuien = new(
+            @"\bquien(es)? (es|son|seria|sera|era) (el |la |los |las )?(mejor|mejores|peor|peores)\b|\b(mas|menos) (fe[ao]s?|lind[ao]s?|tont[ao]s?|vag[ao]s?|inutil\w*)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         private static bool PideEscritura(string pregunta) => RegexEscritura.IsMatch(SinAcentos(pregunta));
 

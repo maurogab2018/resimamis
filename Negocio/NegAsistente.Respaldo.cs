@@ -413,6 +413,42 @@ namespace ResimamisBackend.Negocio
             };
         }
 
+        private object VoluntariasUltimaAsistencia()
+        {
+            var hoy = NegConversorFecha.FechaCalendarioArgentina(DateTime.UtcNow);
+            var voluntarias = db.VOLUNTARIA.Where(v => v.FechaFin == null)
+                .Select(v => new { v.IdVoluntaria, v.Nombre, v.Apellido })
+                .ToList();
+            var ultimas = db.ASISTENCIA.Where(a => a.IdVoluntaria != null && a.FechaHoraIngreso != null)
+                .GroupBy(a => a.IdVoluntaria!.Value)
+                .Select(g => new { id = g.Key, ultima = g.Max(a => a.FechaHoraIngreso!.Value) })
+                .ToList()
+                .ToDictionary(x => x.id, x => x.ultima);
+
+            var conFichaje = voluntarias.Where(v => ultimas.ContainsKey(v.IdVoluntaria))
+                .Select(v =>
+                {
+                    var dia = NegConversorFecha.FechaCalendarioArgentina(ultimas[v.IdVoluntaria]);
+                    return new { v.IdVoluntaria, nombre = $"{v.Nombre} {v.Apellido}".Trim(), ultimoFichaje = dia, diasSinVenir = hoy.DayNumber - dia.DayNumber };
+                })
+                .OrderByDescending(x => x.diasSinVenir).ThenBy(x => x.nombre)
+                .ToList();
+            var nunca = voluntarias.Where(v => !ultimas.ContainsKey(v.IdVoluntaria))
+                .Select(v => new { v.IdVoluntaria, nombre = $"{v.Nombre} {v.Apellido}".Trim() })
+                .ToList();
+
+            return new
+            {
+                criterio = "voluntarias_por_ultimo_fichaje",
+                aclaracion = "Ordenadas de la que hace MÁS días que no ficha a la más reciente. Fichaje = asistencia, no abrazo. Las que nunca ficharon van aparte.",
+                hoy,
+                totalActivas = voluntarias.Count,
+                voluntarias = conFichaje.Take(MaxItemsLista),
+                nuncaFicharon = nunca.Take(MaxItemsLista),
+                totalNuncaFicharon = nunca.Count
+            };
+        }
+
         private object RankingBebesAbrazos(JsonDocument args)
         {
             var desde = Desde(args, 364);
@@ -421,12 +457,23 @@ namespace ResimamisBackend.Negocio
             var desdeUtc = DateTime.SpecifyKind(desde.Date.AddHours(3), DateTimeKind.Utc);
             var hastaUtc = DateTime.SpecifyKind(hasta.Date.AddDays(1).AddHours(3), DateTimeKind.Utc);
 
-            var conteos = db.ASIGNACION
+            var menos = PideMenos(args);
+            var todos = db.ASIGNACION
                 .Where(a => a.idBebe != null && a.fechaHoraFin != null && !a.cierreAutomatico
                             && a.fechaHoraFin >= desdeUtc && a.fechaHoraFin < hastaUtc)
                 .GroupBy(a => a.idBebe!.Value)
                 .Select(g => new { idBebe = g.Key, abrazos = g.Count() })
-                .OrderByDescending(x => x.abrazos)
+                .ToList();
+            if (menos)
+            {
+                // "El que menos": también cuentan los internados que no recibieron ningún abrazo.
+                // Solo internados: un egresado con pocos abrazos no le sirve a la coordinadora.
+                var internados = db.BEBE.Where(b => b.FechaSalida == null).Select(b => b.ID).ToList();
+                var conAbrazos = todos.Select(t => t.idBebe).ToHashSet();
+                todos = todos.Where(t => internados.Contains(t.idBebe)).ToList();
+                todos.AddRange(internados.Where(id => !conAbrazos.Contains(id)).Select(id => new { idBebe = id, abrazos = 0 }));
+            }
+            var conteos = (menos ? todos.OrderBy(x => x.abrazos).ThenBy(x => x.idBebe) : todos.OrderByDescending(x => x.abrazos))
                 .Take(top)
                 .ToList();
             var ids = conteos.Select(c => c.idBebe).ToList();
@@ -438,6 +485,7 @@ namespace ResimamisBackend.Negocio
             return new
             {
                 criterio = "ranking_bebes_por_abrazos_finalizados",
+                orden = menos ? "de MENOS a más abrazos, solo bebés internados hoy (el primero es el que menos recibió; incluye los que tienen 0)" : "de MÁS a menos abrazos (el primero es el que más recibió)",
                 aclaracion = "Abrazos finalizados reales (sin cierres automáticos) por bebé. Incluye bebés ya egresados (egresado=true).",
                 fechaInicio = DateOnly.FromDateTime(desde),
                 fechaFin = DateOnly.FromDateTime(hasta),
@@ -548,7 +596,7 @@ namespace ResimamisBackend.Negocio
 
         /// <summary>Palabras que solo pueden ser de Resimamis: si aparecen, la pregunta NO es un tema ajeno.</summary>
         private static readonly System.Text.RegularExpressions.Regex RegexTemaResimamis = new(
-            @"\b(resimamis|tareas?|bebes?|bbs?|beba|voluntari\w*|coordinador\w*|mam[aá]s?|madres?|insumos?|stock|abrazos?|visitas?|salas?|proveedor\w*|fich\w*|asistencias?|turnos?|asignaci\w*|neo|ucin|chupetes?|pa[ñn]ales|toallitas|leche|egres\w*|ingres\w*)\b",
+            @"\b(resimamis|tareas?|bebes?|bbs?|beba|voluntari\w*|coordinador\w*|mam[aá]s?|madres?|insumos?|stock|abrazos?|visitas?|salas?|proveedor\w*|fich\w*|asistencias?|turnos?|asignaci\w*|neo|ucin|chupetes?|pa[ñn]ales|toallitas|leche|egres\w*|ingres\w*|\d{1,2} de (enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre))\b",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
         private static readonly System.Text.RegularExpressions.Regex RegexRechazoAjeno = new(
