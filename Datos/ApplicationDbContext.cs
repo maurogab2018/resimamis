@@ -211,7 +211,8 @@ namespace ResimamisBackend.Datos
             modelBuilder.Entity<PARAMETRO>().HasData(
                 new PARAMETRO { clave = "Asistente.MaxPreguntasDia", valor = "150", descripcion = "Preguntas al asistente por usuaria y por día. 0 = sin tope." },
                 new PARAMETRO { clave = "Asistente.MaxRegistros", valor = "1000", descripcion = "Preguntas guardadas en ASISTENTEREGISTRO (se borran las más viejas)." },
-                new PARAMETRO { clave = "Asistente.MaxRegistrosMalos", valor = "200", descripcion = "Preguntas calificadas como mal que se guardan aparte del tope general." });
+                new PARAMETRO { clave = "Asistente.MaxRegistrosMalos", valor = "200", descripcion = "Preguntas calificadas como mal que se guardan aparte del tope general." },
+                new PARAMETRO { clave = "Asistente.Entrenamiento.Habilitado", valor = "0", descripcion = "1 = permite entrenar el asistente (fine-tuning en OpenAI, tiene costo) con las respuestas calificadas como bien. 0 = apagado." });
         }
     }
 }

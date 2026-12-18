@@ -126,5 +126,40 @@ namespace ResimamisBackend.Controllers
                 return ApiResults.InternalServerError(ex.Message);
             }
         }
+
+        /// <summary>Estado del entrenamiento del asistente (solo coordinadoras).</summary>
+        [HttpGet("entrenamiento")]
+        public Task<IActionResult> GetEntrenamiento() =>
+            EntrenamientoAsync(() => Task.FromResult(negAsistente.ObtenerEstadoEntrenamiento(ObtenerDniAutenticado(User))));
+
+        /// <summary>Lanza un entrenamiento con las respuestas 👍. Deshabilitado por defecto (tiene costo en OpenAI).</summary>
+        [HttpPost("entrenamiento")]
+        public Task<IActionResult> IniciarEntrenamiento() =>
+            EntrenamientoAsync(() => negAsistente.IniciarEntrenamiento(ObtenerDniAutenticado(User), HttpContext.RequestAborted));
+
+        /// <summary>Consulta en OpenAI cómo va el último entrenamiento y guarda el modelo si terminó.</summary>
+        [HttpPost("entrenamiento/actualizar")]
+        public Task<IActionResult> ActualizarEntrenamiento() =>
+            EntrenamientoAsync(() => negAsistente.ActualizarEntrenamiento(ObtenerDniAutenticado(User), HttpContext.RequestAborted));
+
+        private async Task<IActionResult> EntrenamientoAsync(Func<Task<AsistenteEntrenamientoEstado>> accion)
+        {
+            try
+            {
+                return ApiResults.Success(await accion());
+            }
+            catch (ForbiddenException ex)
+            {
+                return ApiResults.Forbidden(ex.Message);
+            }
+            catch (ApplicationException ex)
+            {
+                return ApiResults.BadRequest(ex.Message);
+            }
+            catch (Exception ex)
+            {
+                return ApiResults.InternalServerError(ex.Message);
+            }
+        }
     }
 }

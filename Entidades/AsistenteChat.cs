@@ -83,3 +83,17 @@ public class AsistenteRegistroItem
     public int? Calificacion { get; set; }
     public string? Comentario { get; set; }
 }
+
+public class AsistenteEntrenamientoEstado
+{
+    /// <summary>Parámetro Asistente.Entrenamiento.Habilitado (viene en 0 por costo).</summary>
+    public bool Habilitado { get; set; }
+    /// <summary>Respuestas calificadas 👍 que se usarían para entrenar.</summary>
+    public int EjemplosDisponibles { get; set; }
+    public int MinimoEjemplos { get; set; }
+    public string ModeloBase { get; set; } = "";
+    public string? ModeloEntrenado { get; set; }
+    public string? TrabajoId { get; set; }
+    /// <summary>Estado en OpenAI: validating_files, queued, running, succeeded, failed o cancelled.</summary>
+    public string? EstadoTrabajo { get; set; }
+}

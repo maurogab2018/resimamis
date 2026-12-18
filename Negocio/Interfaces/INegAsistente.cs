@@ -16,4 +16,13 @@ public interface INegAsistente
 
     /// <summary>Últimas preguntas registradas (solo coordinadoras). soloMalas: 👎 o que no terminaron "ok".</summary>
     List<AsistenteRegistroItem> ObtenerRegistros(int dniSolicitante, bool soloMalas, int limite);
+
+    /// <summary>Estado del entrenamiento (fine-tuning) del asistente. Solo coordinadoras.</summary>
+    AsistenteEntrenamientoEstado ObtenerEstadoEntrenamiento(int dniSolicitante);
+
+    /// <summary>Lanza un entrenamiento con las respuestas 👍. Falla si está deshabilitado (viene apagado por costo).</summary>
+    Task<AsistenteEntrenamientoEstado> IniciarEntrenamiento(int dniSolicitante, CancellationToken cancellationToken = default);
+
+    /// <summary>Consulta el último entrenamiento y, si terminó, guarda el modelo entrenado.</summary>
+    Task<AsistenteEntrenamientoEstado> ActualizarEntrenamiento(int dniSolicitante, CancellationToken cancellationToken = default);
 }

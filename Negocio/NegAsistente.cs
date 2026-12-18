@@ -87,6 +87,7 @@ namespace ResimamisBackend.Negocio
         private readonly INegNotificaciones negNotificaciones;
         private readonly ApplicationDbContext db;
         private readonly OpenAiChatCompletions openAi;
+        private readonly IHttpClientFactory httpClientFactory;
         private int? dniSolicitanteActual;
         private bool confirmacionGenerarValida;
         private bool asignacionesGeneradasEnEstaPregunta;
@@ -170,6 +171,7 @@ namespace ResimamisBackend.Negocio
             this.negTareas = negTareas;
             this.negProveedores = negProveedores;
             this.negGenericos = negGenericos;
+            this.httpClientFactory = httpClientFactory;
             openAi = new OpenAiChatCompletions(httpClientFactory);
         }
 
@@ -552,7 +554,8 @@ namespace ResimamisBackend.Negocio
                 ?? Environment.GetEnvironmentVariable("OPENAI_API_KEY");
             if (string.IsNullOrWhiteSpace(apiKey))
                 apiKey = null;
-            return (enabled, model.Trim(), apiKey?.Trim());
+            // Si el entrenamiento está prendido y ya hay un modelo entrenado, el chat usa ese.
+            return (enabled, ModeloParaChat(model.Trim()), apiKey?.Trim());
         }
 
         private static void AgregarHistorial(List<OpenAiMessage> mensajes, List<AsistenteMensaje>? historial)

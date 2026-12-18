@@ -567,6 +567,12 @@ namespace ResimamisBackend.Migrations
                             clave = "Asistente.MaxRegistrosMalos",
                             descripcion = "Preguntas calificadas como mal que se guardan aparte del tope general.",
                             valor = "200"
+                        },
+                        new
+                        {
+                            clave = "Asistente.Entrenamiento.Habilitado",
+                            descripcion = "1 = permite entrenar el asistente (fine-tuning en OpenAI, tiene costo) con las respuestas calificadas como bien. 0 = apagado.",
+                            valor = "0"
                         });
                 });
 
