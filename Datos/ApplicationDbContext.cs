@@ -67,6 +67,8 @@ namespace ResimamisBackend.Datos
 
         public DbSet<PARAMETRO> PARAMETRO { get; set; }
 
+        public DbSet<CONSENTIMIENTO> CONSENTIMIENTO { get; set; }
+
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -206,6 +208,10 @@ namespace ResimamisBackend.Datos
 
             modelBuilder.Entity<ASISTENTEUSO>()
                 .HasIndex(u => new { u.dni, u.fecha })
+                .IsUnique();
+
+            modelBuilder.Entity<CONSENTIMIENTO>()
+                .HasIndex(c => new { c.dni, c.version })
                 .IsUnique();
 
             modelBuilder.Entity<PARAMETRO>().HasData(

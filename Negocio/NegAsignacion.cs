@@ -584,12 +584,46 @@ namespace ResimamisBackend.Negocio
             return ids.Select(id => elegibles[id]).ToList();
         }
 
+        /// <summary>
+        /// Voluntarias (por IdVoluntaria) que firmaron la versión vigente del consentimiento.
+        /// Sin consentimiento firmado una voluntaria no puede abrazar.
+        /// </summary>
+        private HashSet<int> IdsVoluntariasConConsentimiento(IEnumerable<int> idsVoluntarias)
+        {
+            var ids = idsVoluntarias.Distinct().ToList();
+            var version = TextoConsentimiento.Version;
+            return (from u in db.USUARIO.AsNoTracking()
+                    join c in db.CONSENTIMIENTO.AsNoTracking() on u.Dni equals c.dni
+                    where ids.Contains(u.IdVoluntaria) && c.version == version
+                    select u.IdVoluntaria)
+                .ToHashSet();
+        }
+
+        /// <summary>Corta con un mensaje claro si alguna de las voluntarias no firmó el consentimiento.</summary>
+        private void ExigirConsentimiento(IEnumerable<int> idsVoluntarias)
+        {
+            var ids = idsVoluntarias.Distinct().ToList();
+            var firmadas = IdsVoluntariasConConsentimiento(ids);
+            var sinFirma = ids.Where(id => !firmadas.Contains(id)).ToList();
+            if (sinFirma.Count == 0)
+                return;
+
+            var nombres = db.VOLUNTARIA.AsNoTracking()
+                .Where(v => sinFirma.Contains(v.IdVoluntaria))
+                .Select(v => (v.Nombre + " " + v.Apellido).Trim())
+                .ToList();
+            var quienes = nombres.Count > 0 ? string.Join(", ", nombres) : string.Join(", ", sinFirma);
+            throw new ApplicationException(
+                $"{quienes} todavía no firmó el consentimiento: no puede abrazar hasta firmarlo al ingresar al sistema.");
+        }
+
         private List<VOLUNTARIA> CargarVoluntariasPorIdsParaGenerar(
             List<int> idsVoluntarias,
             DateTime inicioDia,
             DateTime finDia)
         {
             var ids = idsVoluntarias.Distinct().ToList();
+            ExigirConsentimiento(ids);
             var libres = CargarVoluntariasLibresParaGenerar(inicioDia, finDia)
                 .Where(v => ids.Contains(v.IdVoluntaria))
                 .ToDictionary(v => v.IdVoluntaria);
@@ -602,10 +636,10 @@ namespace ResimamisBackend.Negocio
             return ids.Select(id => libres[id]).ToList();
         }
 
-        /// <summary>Voluntarias con entrada de hoy sin salida y estado operativo.</summary>
+        /// <summary>Voluntarias con entrada de hoy sin salida, estado operativo y consentimiento firmado.</summary>
         private List<VOLUNTARIA> CargarVoluntariasLibresParaGenerar(DateTime inicioDia, DateTime finDia)
         {
-            return db.VOLUNTARIA
+            var presentes = db.VOLUNTARIA
                 .AsNoTracking()
                 .Where(v => v.Asistencias != null
                             && v.Asistencias.Any(a => a.FechaHoraIngreso != null && a.FechaHoraIngreso >= inicioDia && a.FechaHoraIngreso < finDia && a.FechaHoraSalida == null)
@@ -614,6 +648,8 @@ namespace ResimamisBackend.Negocio
                             && v.Estado.nombre != "Carpeta médica"
                             && v.Estado.nombre != "Creada")
                 .ToList();
+            var firmadas = IdsVoluntariasConConsentimiento(presentes.Select(v => v.IdVoluntaria));
+            return presentes.Where(v => firmadas.Contains(v.IdVoluntaria)).ToList();
         }
         
         // En fila: dos inicios a la vez dejaban a una voluntaria con dos abrazos en curso.
@@ -634,6 +670,9 @@ namespace ResimamisBackend.Negocio
 
             if (asignacion.idBebe.HasValue && BebeFueraDelPrograma(bebeRepositorio.consultarBebe(asignacion.idBebe.Value)))
                 throw new ApplicationException("El bebé ya egresó o fue dado de baja; no se puede iniciar el abrazo.");
+
+            if (asignacion.idBebe.HasValue)
+                ExigirConsentimiento(new[] { asignacion.idVoluntaria });
 
             // Una voluntaria no puede estar abrazando a dos bebés al mismo tiempo.
             var yaTieneAbrazoEnCurso = asignacionRepositorio
@@ -903,6 +942,11 @@ namespace ResimamisBackend.Negocio
             if (datos.idVoluntaria != existentePrevio.idVoluntaria
                 && voluntariaNueva.IdEstado == estadoRepositorio.ObtenerIdEstadoEliminado("Voluntarias"))
                 throw new ApplicationException("La voluntaria está dada de baja.");
+
+            // Cambiar de voluntaria un abrazo: la nueva también tiene que haber firmado el consentimiento.
+            var esAbrazo = (datos.idTarea is null or <= 0) && (datos.idBebePresente ? datos.idBebe.HasValue : existentePrevio.idBebe.HasValue);
+            if (esAbrazo && datos.idVoluntaria != existentePrevio.idVoluntaria)
+                ExigirConsentimiento(new[] { datos.idVoluntaria });
 
             // Se guardan antes de modificar: el repositorio pisa la entidad en el lugar.
             var idVoluntariaAnterior = existentePrevio.idVoluntaria;

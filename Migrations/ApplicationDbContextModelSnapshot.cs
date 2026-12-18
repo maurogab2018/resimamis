@@ -282,6 +282,55 @@ namespace ResimamisBackend.Migrations
                     b.ToTable("BEBE");
                 });
 
+            modelBuilder.Entity("ResimamisBackend.Datos.CONSENTIMIENTO", b =>
+                {
+                    b.Property<int>("idConsentimiento")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("idConsentimiento"));
+
+                    b.Property<string>("dispositivo")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<int>("dni")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("fechaFirma")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<byte[]>("firmaPng")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<string>("hashTexto")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("ip")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("rol")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<string>("version")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.HasKey("idConsentimiento");
+
+                    b.HasIndex("dni", "version")
+                        .IsUnique();
+
+                    b.ToTable("CONSENTIMIENTO");
+                });
+
             modelBuilder.Entity("ResimamisBackend.Datos.DETALLEASIGNACION", b =>
                 {
                     b.Property<int>("idDetalleAsignacion")

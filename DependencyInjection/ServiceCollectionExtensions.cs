@@ -50,6 +50,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<INegDashboard, NegDashboard>();
         services.AddScoped<INegEstadisticasAvanzadas, NegEstadisticasAvanzadas>();
         services.AddScoped<INegAsistente, NegAsistente>();
+        services.AddScoped<INegConsentimiento, NegConsentimiento>();
         services.AddHostedService<CierreAbrazosDiarioServicio>();
         services.AddHostedService<RecordatorioTurnoServicio>();
         services.AddHttpClient("OpenAI", (sp, client) =>
