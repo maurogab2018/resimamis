@@ -78,19 +78,7 @@ namespace ResimamisBackend.Negocio
         private static string? NombreSalaBebe(BEBE? bebe) =>
             bebe?.Sala?.Nombre ?? bebe?.NombreSala;
 
-        private List<DetalleAsignacionResumido> ObtenerDetallesResumidos(int idAsignacion) =>
-            db.DETALLEASIGNACION
-                .Where(d => d.idAsignacion == idAsignacion)
-                .Select(d => new DetalleAsignacionResumido
-                {
-                    cantidad = d.cantidad,
-                    idInsumo = d.idInsumo,
-                    nombreInsumo = d.nombreInsumo ?? string.Empty,
-                    fechaEntrega = d.fechaEntrega
-                })
-                .ToList();
-
-        private RespuestaAsignaciones MapearRespuestaAsignacion(ASIGNACION a) =>
+        private RespuestaAsignaciones MapearRespuestaAsignacion(ASIGNACION a, List<DetalleAsignacionResumido> detalles) =>
             new()
             {
                 idAsignacion = a.idAsignacion,
@@ -105,10 +93,37 @@ namespace ResimamisBackend.Negocio
                 fechaHoraInicio = a.fechaHoraInicio,
                 estadoAsignacion = a.estado?.nombre ?? a.idEstado.ToString(),
                 comentario = a.comentario,
+                motivo = a.motivo,
                 sala = a.bebe?.IdSala,
                 nombreSala = NombreSalaBebe(a.bebe),
-                detalles = ObtenerDetallesResumidos(a.idAsignacion)
+                detalles = detalles
             };
+
+        /// <summary>Trae los insumos de todas en una consulta (antes era una por asignación).</summary>
+        private List<RespuestaAsignaciones> MapearRespuestas(List<ASIGNACION> asignaciones)
+        {
+            if (asignaciones.Count == 0)
+                return new List<RespuestaAsignaciones>();
+
+            var ids = asignaciones.Select(a => a.idAsignacion).ToList();
+            var detalles = db.DETALLEASIGNACION.AsNoTracking()
+                .Where(d => ids.Contains(d.idAsignacion))
+                .Select(d => new
+                {
+                    d.idAsignacion,
+                    Detalle = new DetalleAsignacionResumido
+                    {
+                        cantidad = d.cantidad,
+                        idInsumo = d.idInsumo,
+                        nombreInsumo = d.nombreInsumo ?? string.Empty,
+                        fechaEntrega = d.fechaEntrega
+                    }
+                })
+                .ToList()
+                .ToLookup(d => d.idAsignacion, d => d.Detalle);
+
+            return asignaciones.Select(a => MapearRespuestaAsignacion(a, detalles[a.idAsignacion].ToList())).ToList();
+        }
 
 
         // En fila y en una transacción: una tarea "única" se asignaba varias veces a la vez y, si fallaba una tarea, las anteriores quedaban creadas.
@@ -243,7 +258,9 @@ namespace ResimamisBackend.Negocio
                 diaInicio,
                 diaFin);
 
-            return EjecutarGeneracionAsignacionesAbrazos(bebesAbrazar, voluntariasActivas);
+            // Con una sola voluntaria no eligió el algoritmo, eligió la coordinadora.
+            return EjecutarGeneracionAsignacionesAbrazos(
+                bebesAbrazar, voluntariasActivas, elegidaAMano: voluntariasActivas.Count == 1);
         }
 
         /// <summary>
@@ -329,120 +346,50 @@ namespace ResimamisBackend.Negocio
         }
 
         /// <summary>
-        /// Menos abrazos hoy, después menos en el mes, después apellido, nombre e id.
+        /// Historial de abrazos por voluntaria, en una sola consulta agregada.
+        /// Hoy y Mes miden carga: no cuentan las asignaciones que nunca se iniciaron y se cerraron
+        /// solas. Reales mide experiencia: empezados y terminados por ella, de toda la historia.
         /// </summary>
-        private static VOLUNTARIA ElegirVoluntariaParaAbrazo(
-            IReadOnlyList<VOLUNTARIA> candidatas,
-            Dictionary<int, int> hoy,
-            Dictionary<int, int> mes)
-        {
-            var mejor = candidatas[0];
-            var mejorHoy = hoy.GetValueOrDefault(mejor.IdVoluntaria);
-            var mejorMes = mes.GetValueOrDefault(mejor.IdVoluntaria);
-
-            for (var i = 1; i < candidatas.Count; i++)
-            {
-                var actual = candidatas[i];
-                var actualHoy = hoy.GetValueOrDefault(actual.IdVoluntaria);
-                var actualMes = mes.GetValueOrDefault(actual.IdVoluntaria);
-                if (EsMejorCandidata(actual, actualHoy, actualMes, mejor, mejorHoy, mejorMes))
-                {
-                    mejor = actual;
-                    mejorHoy = actualHoy;
-                    mejorMes = actualMes;
-                }
-            }
-
-            return mejor;
-        }
-
-        /// <summary>Menos abrazos en el mes; empate por apellido, nombre e id. Una sola por voluntaria.</summary>
-        private static VOLUNTARIA ElegirVoluntariaPorMes(
-            IReadOnlyList<VOLUNTARIA> candidatas,
-            Dictionary<int, int> mes)
-        {
-            var mejor = candidatas[0];
-            var mejorMes = mes.GetValueOrDefault(mejor.IdVoluntaria);
-
-            for (var i = 1; i < candidatas.Count; i++)
-            {
-                var actual = candidatas[i];
-                var actualMes = mes.GetValueOrDefault(actual.IdVoluntaria);
-                if (actualMes < mejorMes
-                    || (actualMes == mejorMes && CompararNombre(actual, mejor) < 0))
-                {
-                    mejor = actual;
-                    mejorMes = actualMes;
-                }
-            }
-
-            return mejor;
-        }
-
-        private static bool EsMejorCandidata(
-            VOLUNTARIA actual, int actualHoy, int actualMes,
-            VOLUNTARIA mejor, int mejorHoy, int mejorMes)
-        {
-            if (actualHoy != mejorHoy)
-                return actualHoy < mejorHoy;
-            if (actualMes != mejorMes)
-                return actualMes < mejorMes;
-            return CompararNombre(actual, mejor) < 0;
-        }
-
-        private static int CompararNombre(VOLUNTARIA a, VOLUNTARIA b)
-        {
-            var porApellido = string.Compare(a.Apellido, b.Apellido, StringComparison.OrdinalIgnoreCase);
-            if (porApellido != 0)
-                return porApellido;
-            var porNombre = string.Compare(a.Nombre, b.Nombre, StringComparison.OrdinalIgnoreCase);
-            if (porNombre != 0)
-                return porNombre;
-            return a.IdVoluntaria.CompareTo(b.IdVoluntaria);
-        }
-
-        /// <summary>Un solo viaje: abrazos (con bebé), no tareas. Hoy y último mes.</summary>
-        private (Dictionary<int, int> Hoy, Dictionary<int, int> Mes) ContarAbrazosPorVoluntaria(
+        internal static Dictionary<int, HistorialAbrazos> ContarHistorial(
+            ApplicationDbContext db,
             List<int> idsVoluntarias,
             DateTime diaInicio,
             DateTime diaFin,
             DateTime mesDesde,
-            DateTime mesHastaExclusivo,
-            int idEstadoAsignacionEliminado)
-        {
-            var hoy = idsVoluntarias.ToDictionary(id => id, _ => 0);
-            var mes = idsVoluntarias.ToDictionary(id => id, _ => 0);
-            if (idsVoluntarias.Count == 0)
-                return (hoy, mes);
-
-            var filas = db.ASIGNACION
+            int idEstadoEliminado) =>
+            db.ASIGNACION
                 .AsNoTracking()
                 .Where(a => idsVoluntarias.Contains(a.idVoluntaria)
                             && a.idBebe != null
-                            && a.idEstado != idEstadoAsignacionEliminado
-                            && a.fechaHoraAsignacion >= mesDesde
-                            && a.fechaHoraAsignacion < diaFin)
+                            && a.idEstado != idEstadoEliminado)
                 .GroupBy(a => a.idVoluntaria)
-                .Select(g => new
+                .Select(g => new HistorialAbrazos
                 {
-                    Id = g.Key,
-                    Hoy = g.Count(a => a.fechaHoraAsignacion >= diaInicio && a.fechaHoraAsignacion < diaFin),
-                    Mes = g.Count(a => a.fechaHoraAsignacion >= mesDesde && a.fechaHoraAsignacion < mesHastaExclusivo)
+                    IdVoluntaria = g.Key,
+                    Hoy = g.Count(a => a.fechaHoraAsignacion >= diaInicio && a.fechaHoraAsignacion < diaFin
+                                       && (a.fechaHoraInicio != null || a.fechaHoraFin == null)),
+                    Mes = g.Count(a => a.fechaHoraAsignacion >= mesDesde && a.fechaHoraAsignacion < diaFin
+                                       && (a.fechaHoraInicio != null
+                                           || (a.fechaHoraFin == null && a.fechaHoraAsignacion >= diaInicio))),
+                    Reales = g.Count(a => a.fechaHoraInicio != null && a.fechaHoraFin != null && !a.cierreAutomatico),
+                    Abiertos = g.Count(a => a.fechaHoraFin == null
+                                            && a.fechaHoraAsignacion >= diaInicio && a.fechaHoraAsignacion < diaFin),
                 })
-                .ToList();
+                .ToDictionary(h => h.IdVoluntaria);
 
-            foreach (var fila in filas)
-            {
-                hoy[fila.Id] = fila.Hoy;
-                mes[fila.Id] = fila.Mes;
-            }
-
-            return (hoy, mes);
+        internal sealed class HistorialAbrazos
+        {
+            public int IdVoluntaria { get; init; }
+            public int Hoy { get; init; }
+            public int Mes { get; init; }
+            public int Reales { get; init; }
+            public int Abiertos { get; init; }
         }
 
         private List<RespuestaAsignaciones> EjecutarGeneracionAsignacionesAbrazos(
             List<BEBE> bebesAbrazar,
-            List<VOLUNTARIA> voluntariasActivas)
+            List<VOLUNTARIA> voluntariasActivas,
+            bool elegidaAMano = false)
         {
             using var transaction = db.Database.BeginTransaction();
             try
@@ -488,54 +435,60 @@ namespace ResimamisBackend.Negocio
                     .Where(v => idsVoluntarias.Contains(v.IdVoluntaria))
                     .ToList();
 
-                var (asignacionesHoyPorVol, asignacionesMesPorVol) = ContarAbrazosPorVoluntaria(
-                    idsVoluntarias, diaInicio, diaFin, fechaMesAnterior, fechaHoy, idEstadoAsignacionEliminado);
+                var historial = ContarHistorial(
+                    db, idsVoluntarias, diaInicio, diaFin, fechaMesAnterior, idEstadoAsignacionEliminado);
+
+                // Con un abrazo o una tarea ya empezados no se le pisa el estado: seguía abrazando y
+                // la pantalla la mostraba como "Asignada".
+                var conAlgoEnCurso = db.ASIGNACION.AsNoTracking()
+                    .Where(a => idsVoluntarias.Contains(a.idVoluntaria)
+                                && a.idEstado != idEstadoAsignacionEliminado
+                                && a.fechaHoraAsignacion >= diaInicio && a.fechaHoraAsignacion < diaFin
+                                && a.fechaHoraInicio != null && a.fechaHoraFin == null)
+                    .Select(a => a.idVoluntaria)
+                    .ToHashSet();
+
+                var pares = EmparejadorAbrazos.Emparejar(
+                    bebes.Select(b => new BebeAEmparejar(
+                        b.ID,
+                        NombreCompletoBebe(b) ?? string.Empty,
+                        b.FechaIngresoNEO.HasValue
+                            ? NegConversorFecha.DiasDesdeFechaCalendarioHastaHoyArgentina(b.FechaIngresoNEO.Value)
+                            : null)).ToList(),
+                    voluntarias.Select(v =>
+                    {
+                        var h = historial.GetValueOrDefault(v.IdVoluntaria);
+                        return new VoluntariaAEmparejar(
+                            v.IdVoluntaria, v.Apellido, v.Nombre,
+                            h?.Hoy ?? 0, h?.Mes ?? 0, h?.Reales ?? 0,
+                            h?.Abiertos > 0 || conAlgoEnCurso.Contains(v.IdVoluntaria));
+                    }).ToList());
+
+                var bebePorId = bebes.ToDictionary(b => b.ID);
+                var voluntariaPorId = voluntarias.ToDictionary(v => v.IdVoluntaria);
 
                 var asignaciones = new List<ASIGNACION>(bebes.Count);
 
-                void RegistrarAsignacion(BEBE bebe, VOLUNTARIA voluntaria)
+                foreach (var par in pares)
                 {
+                    var bebe = bebePorId[par.IdBebe];
+                    var voluntaria = voluntariaPorId[par.IdVoluntaria];
                     bebe.IdEstado = idEstadoBebeAsignado;
-                    voluntaria.IdEstado = idEstadoVolAsignada;
+                    if (!conAlgoEnCurso.Contains(voluntaria.IdVoluntaria))
+                        voluntaria.IdEstado = idEstadoVolAsignada;
 
-                    var asignacion = new ASIGNACION
+                    asignaciones.Add(new ASIGNACION
                     {
                         idVoluntaria = voluntaria.IdVoluntaria,
                         idBebe = bebe.ID,
                         fechaHoraAsignacion = fechaHoy,
                         idEstado = idEstadoAsignacionCreada,
+                        motivo = elegidaAMano ? $"Elegida a mano. {par.Motivo}" : par.Motivo,
                         bebe = bebe,
                         voluntaria = voluntaria
-                    };
-
-                    db.ASIGNACION.Add(asignacion);
-                    asignaciones.Add(asignacion);
-
-                    asignacionesHoyPorVol[voluntaria.IdVoluntaria] =
-                        asignacionesHoyPorVol.GetValueOrDefault(voluntaria.IdVoluntaria, 0) + 1;
-                    asignacionesMesPorVol[voluntaria.IdVoluntaria] =
-                        asignacionesMesPorVol.GetValueOrDefault(voluntaria.IdVoluntaria, 0) + 1;
+                    });
                 }
-
-                if (bebes.Count >= voluntarias.Count)
-                {
-                    foreach (var bebe in bebes)
-                    {
-                        RegistrarAsignacion(
-                            bebe,
-                            ElegirVoluntariaParaAbrazo(voluntarias, asignacionesHoyPorVol, asignacionesMesPorVol));
-                    }
-                }
-                else
-                {
-                    var pool = voluntarias.ToList();
-                    foreach (var bebe in bebes)
-                    {
-                        var voluntaria = ElegirVoluntariaPorMes(pool, asignacionesMesPorVol);
-                        RegistrarAsignacion(bebe, voluntaria);
-                        pool.Remove(voluntaria);
-                    }
-                }
+                db.ASIGNACION.AddRange(asignaciones);
 
                 db.SaveChanges();
 
@@ -550,6 +503,7 @@ namespace ResimamisBackend.Negocio
                     fechaHoraFin = a.fechaHoraFin,
                     fechaHoraInicio = a.fechaHoraInicio,
                     estadoAsignacion = "Creada",
+                    motivo = a.motivo,
                     sala = a.bebe?.IdSala,
                     nombreSala = NombreSalaBebe(a.bebe)
                 }).ToList();
@@ -643,6 +597,7 @@ namespace ResimamisBackend.Negocio
                 .AsNoTracking()
                 .Where(v => v.Asistencias != null
                             && v.Asistencias.Any(a => a.FechaHoraIngreso != null && a.FechaHoraIngreso >= inicioDia && a.FechaHoraIngreso < finDia && a.FechaHoraSalida == null)
+                            && v.Estado.nombre != "Eliminado"
                             && v.Estado.nombre != "Inactiva"
                             && v.Estado.nombre != "Licencia"
                             && v.Estado.nombre != "Carpeta médica"
@@ -1005,6 +960,10 @@ namespace ResimamisBackend.Negocio
                 fechaHoraInicio = fechaInicio,
                 fechaHoraFin = fechaFin,
                 idEstado = idEstado,
+                // El motivo describía a la pareja original: si cambió, ya no vale.
+                motivo = datos.idVoluntaria != idVoluntariaAnterior || idBebe != idBebeAnterior
+                    ? (idBebe.HasValue ? "Cambiada a mano" : null)
+                    : existentePrevio.motivo,
             };
             asignacionRepositorio.modificarAsignacion(patch, existentePrevio);
 
@@ -1103,16 +1062,14 @@ namespace ResimamisBackend.Negocio
 
             AsegurarAsignacionNoEliminada(a);
 
-            return MapearRespuestaAsignacion(a);
+            return MapearRespuestas(new List<ASIGNACION> { a })[0];
         }
 
         /// <summary>Historial de abrazos (asignaciones con bebé) para un bebé.</summary>
         public List<RespuestaAsignaciones> listarAbrazosHistoricos(int idBebe)
         {
             bebeRepositorio.consultarBebe(idBebe);
-            return asignacionRepositorio.listarAbrazosHistoricosPorBebe(idBebe)
-                .Select(MapearRespuestaAsignacion)
-                .ToList();
+            return MapearRespuestas(asignacionRepositorio.listarAbrazosHistoricosPorBebe(idBebe));
         }
 
 
@@ -1120,9 +1077,7 @@ namespace ResimamisBackend.Negocio
         {
             negUsuarios.ValidarCoordinadora(dniSolicitante);
 
-            var asignacionesHoy = asignacionRepositorio.listarAsignacionesHoy()
-                .Select(MapearRespuestaAsignacion)
-                .ToList();
+            var asignacionesHoy = MapearRespuestas(asignacionRepositorio.listarAsignacionesHoy());
 
             // Antes se llamaba acá a devolverDuracionesAbrazos() sin usar el resultado: cargaba toda
             // la tabla (26 s con 50.000 filas) y con la tabla vacía tiraba "No hay asignaciones".
@@ -1135,9 +1090,7 @@ namespace ResimamisBackend.Negocio
         }
         public List<RespuestaAsignaciones> listarAsignacionesHoyVoluntaria(int idVoluntaria)
         {
-            return asignacionRepositorio.listarAsignacionesHoyVoluntaria(idVoluntaria)
-                .Select(MapearRespuestaAsignacion)
-                .ToList();
+            return MapearRespuestas(asignacionRepositorio.listarAsignacionesHoyVoluntaria(idVoluntaria));
         }
 
         public bool registrarDetalleAsignacion(List<RequestDetalleAsignacion> request)

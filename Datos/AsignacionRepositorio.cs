@@ -40,6 +40,7 @@ namespace ResimamisBackend.Datos
             existente.fechaHoraInicio = datos.fechaHoraInicio;
             existente.fechaHoraFin = datos.fechaHoraFin;
             existente.idEstado = datos.idEstado;
+            existente.motivo = datos.motivo;
             db.SaveChanges();
             return true;
         }
@@ -79,6 +80,7 @@ namespace ResimamisBackend.Datos
                 estado=a.estado,
                 idEstado =a.idEstado,
                 comentario = a.comentario,
+                motivo = a.motivo,
             }).ToList();
 
             return asignaciones;
@@ -119,6 +121,7 @@ namespace ResimamisBackend.Datos
                 estado = a.estado,
                 idEstado = a.idEstado,
                 comentario = a.comentario,
+                motivo = a.motivo,
             }).ToList();
 
             return asignaciones;

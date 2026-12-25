@@ -64,6 +64,9 @@ namespace ResimamisBackend.Negocio
             set { _comentario = value; comentarioPresente = true; }
         }
 
+        /// <summary>Por qué se eligió a esta voluntaria. Solo de salida: el PUT lo ignora.</summary>
+        public string? motivo { get; set; }
+
         public int? sala { get; set; }
         public string? nombreSala { get; set; }
         public List<DetalleAsignacionResumido>? detalles { get; set; }

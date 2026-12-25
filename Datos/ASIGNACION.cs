@@ -22,6 +22,10 @@ namespace ResimamisBackend.Datos
 
         public string? comentario { get; set; }
 
+        /// <summary>Por qué salió esta pareja voluntaria-bebé. Lo escribe la generación de abrazos.</summary>
+        [MaxLength(200)]
+        public string? motivo { get; set; }
+
         /// <summary>
         /// La cerró <c>resetearAbrazosColgados</c>, no la voluntaria: el fin se grabó al
         /// momento del cierre, así que la duración no es real y no entra en estadísticas.

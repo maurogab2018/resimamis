@@ -2263,6 +2263,7 @@ namespace ResimamisBackend.Negocio
                 a.fechaHoraAsignacion,
                 a.fechaHoraInicio,
                 a.fechaHoraFin,
+                a.motivo,
                 a.comentario
             };
 
@@ -2500,6 +2501,7 @@ namespace ResimamisBackend.Negocio
                     a.nombreVoluntaria,
                     a.nombreSala,
                     a.estadoAsignacion,
+                    a.motivo,
                     a.fechaHoraAsignacion
                 }).ToList()
             };

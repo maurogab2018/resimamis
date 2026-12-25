@@ -78,6 +78,10 @@ namespace ResimamisBackend.Migrations
                     b.Property<int>("idVoluntaria")
                         .HasColumnType("integer");
 
+                    b.Property<string>("motivo")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
                     b.HasKey("idAsignacion");
 
                     b.HasIndex("idBebe");
