@@ -30,6 +30,7 @@ public class EstadosAsignacionTests
         Ambito(2, "Bebes", "Sin abrazar", "Asignado", "Abrazado", "Eliminado");
         Ambito(3, "Asignaciones", "Creada", "Iniciado", "Finalizado", "Eliminado");
         Ambito(4, "Usuarios", "Creado", "Eliminado");
+        Ambito(5, "Asistencias", "Creada", "Eliminado");
         db.TAREA.Add(new TAREA { idTarea = 1, nombre = "Ordenar" });
         foreach (var v in new[] { 1, 2, 3 })
         {
@@ -182,6 +183,36 @@ public class EstadosAsignacionTests
         Assert.Equal("Eliminado", Bebe(10));
         Assert.Equal("Eliminado", Asignacion(a));
         Assert.Equal("Disponible", Voluntaria(1));
+    }
+
+    private void Salida(int idVoluntaria)
+    {
+        db.ChangeTracker.Clear();
+        new AsistenciaRepositorio(db, Est()).registrarAsistenciaSalida(idVoluntaria);
+    }
+
+    [Fact]
+    public void SeVaSinEmpezarElAbrazo_LiberaAlBebeYYaNoPuedeIniciarlo()
+    {
+        var a = Asignar(1, 10);
+        Salida(1);
+
+        Assert.Equal("Eliminado", Asignacion(a));
+        Assert.Equal("Sin abrazar", Bebe(10));
+        Assert.Equal("Disponible", Voluntaria(1));
+        Assert.ThrowsAny<Exception>(() => Asignaciones().registrarInicioAsignacionAbrazo(a));
+        Asignar(2, 10); // el bebé se le puede dar a otra
+        Assert.Equal("Asignado", Bebe(10));
+    }
+
+    [Fact]
+    public void SeVaAbrazando_SigueSinPoderse()
+    {
+        var a = Asignar(1, 10);
+        Asignaciones().registrarInicioAsignacionAbrazo(a);
+        Assert.Throws<ApplicationException>(() => Salida(1));
+        Assert.Equal("Iniciado", Asignacion(a));
+        Assert.Null(db.ASISTENCIA.Single(x => x.IdVoluntaria == 1).FechaHoraSalida);
     }
 
     [Fact]

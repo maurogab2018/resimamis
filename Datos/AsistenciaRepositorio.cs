@@ -86,7 +86,11 @@ namespace ResimamisBackend.Datos
             return asistenciaHoy;
         }
 
-        public bool registrarAsistenciaSalida(int idVoluntaria)
+        // En fila con los abrazos: no puede iniciar uno mientras se está yendo.
+        public bool registrarAsistenciaSalida(int idVoluntaria) =>
+            BloqueosDb.Ejecutar(db, BloqueosDb.Abrazos, () => registrarAsistenciaSalidaSinBloqueo(idVoluntaria));
+
+        private bool registrarAsistenciaSalidaSinBloqueo(int idVoluntaria)
         {
             var idElim = estadoRepositorio.ObtenerIdEstadoEliminado("Asistencias");
             var fechaHoy = NegConversorFecha.ObtenerFechaArgentina();
@@ -118,6 +122,9 @@ namespace ResimamisBackend.Datos
 
             asistenciaHoy.FechaHoraSalida = fechaHoy;
             db.SaveChanges();
+
+            // Lo que no empezó se cancela: el bebé quedaba "Asignado" a alguien que ya no está.
+            AsignacionesAbiertas.CancelarPendientesDeVoluntaria(db, idVoluntaria);
             return true;
         }
 
