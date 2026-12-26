@@ -205,6 +205,9 @@ public class NegAsignacionGenerarTests
         Sut().modificarAsignacion(id, new RespuestaAsignaciones { idVoluntaria = 1, comentario = "ok" });
         Assert.StartsWith("Primer abrazo", db.ASIGNACION.Single(a => a.idAsignacion == id).motivo);
 
+        // Solo se le puede pasar a quien vino hoy.
+        db.ASISTENCIA.Add(new ASISTENCIA { IdVoluntaria = 2, FechaHoraIngreso = Ahora });
+        db.SaveChanges();
         Sut().modificarAsignacion(id, new RespuestaAsignaciones { idVoluntaria = 2 });
         Assert.Equal("Cambiada a mano", db.ASIGNACION.Single(a => a.idAsignacion == id).motivo);
     }

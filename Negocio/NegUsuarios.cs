@@ -41,8 +41,17 @@ namespace ResimamisBackend.Negocio
             if (dni <= 0)
                 return false;
             var usuario = usuarioRepositorio.ObtenerPorDni(dni, asNoTracking: true);
-            return usuario != null && UsuarioRepositorio.EsUsuarioOperativo(usuario);
+            return usuario != null && UsuarioRepositorio.EsUsuarioOperativo(usuario)
+                && !VoluntariaDadaDeBaja(usuario.IdVoluntaria);
         }
+
+        /// <summary>La baja de la voluntaria no toca su USUARIO: sin esto seguía entrando al sistema.</summary>
+        private bool VoluntariaDadaDeBaja(int idVoluntaria) =>
+            db.VOLUNTARIA.AsNoTracking().Any(v => v.IdVoluntaria == idVoluntaria
+                && v.Estado != null && v.Estado.nombre == "Eliminado");
+
+        public int? IdVoluntariaPorDni(int dni) =>
+            dni <= 0 ? null : usuarioRepositorio.ObtenerPorDni(dni, asNoTracking: true)?.IdVoluntaria;
 
         public bool EsCoordinadoraPorDni(int dni)
         {
@@ -92,7 +101,7 @@ namespace ResimamisBackend.Negocio
                 throw new ApplicationException("Contraseña o usuario incorrecto");
             }
 
-            if (!UsuarioRepositorio.EsUsuarioOperativo(usuarioLoguear))
+            if (!UsuarioRepositorio.EsUsuarioOperativo(usuarioLoguear) || VoluntariaDadaDeBaja(usuarioLoguear.IdVoluntaria))
                 throw new ApplicationException("Usuario no disponible.");
 
             var contrasenaEncriptada = usuarioLoguear.Contrasena;

@@ -91,6 +91,7 @@ namespace ResimamisBackend.Controllers
             }
         }
 
+        [SoloCoordinadora]
         [HttpPost]
         public IActionResult Post(PROVEEDOR proveedor)
         {
@@ -117,6 +118,7 @@ namespace ResimamisBackend.Controllers
             }
         }
 
+        [SoloCoordinadora]
         [HttpPut("id/{idProveedor}")]
         public IActionResult Put(int idProveedor, PROVEEDOR proveedor)
         {
@@ -143,6 +145,7 @@ namespace ResimamisBackend.Controllers
             }
         }
 
+        [SoloCoordinadora]
         [HttpPost("delete")]
         public IActionResult Delete(int idProveedor)
         {

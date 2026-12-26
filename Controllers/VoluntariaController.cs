@@ -209,12 +209,17 @@ namespace ResimamisBackend.Controllers
 
         }
 
+        [PropiaOCoordinadora(Voluntaria = "Id")]
         [HttpPut("id/{Id}")]
         public IActionResult Put(VOLUNTARIA voluntaria, int Id)
         {
             try
             {
-                var resultado = negVoluntaria.modificarVoluntaria(voluntaria,Id);
+                // El estado lo maneja coordinación: desde el propio perfil no se cambia (ni para salir de
+                // una licencia ni para darse de baja).
+                if (voluntaria != null && Permisos.IdVoluntaria(HttpContext) == Id)
+                    voluntaria.IdEstado = null;
+                var resultado = negVoluntaria.modificarVoluntaria(voluntaria!, Id);
                 return ApiResults.Success(resultado);
             }
             catch (NotFoundException ex)
@@ -237,17 +242,25 @@ namespace ResimamisBackend.Controllers
         }
 
 
+        [SoloCoordinadora]
         [HttpPost("delete")]
         public IActionResult Delete(int idVoluntaria)
         {
             try
             {
+                // Quien se da de baja pierde el acceso: que no se deje afuera sola.
+                if (Permisos.IdVoluntaria(HttpContext) == idVoluntaria)
+                    return ApiResults.BadRequest("No podés darte de baja a vos misma.");
                 var registroVoluntaria = negVoluntaria.eliminarVoluntaria(idVoluntaria);
                 return ApiResults.Success(registroVoluntaria);
             }
             catch (NotFoundException ex)
             {
                 return ApiResults.NotFound(ex.Message);
+            }
+            catch (ConflictException ex)
+            {
+                return ApiResults.Conflict(ex.Message);
             }
             catch (ApplicationException exa)
             {
@@ -260,6 +273,7 @@ namespace ResimamisBackend.Controllers
 
         }
 
+        [SoloCoordinadora]
         [HttpPost]
         public IActionResult Post([FromBody] JsonElement body)
         {

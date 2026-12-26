@@ -162,6 +162,7 @@ namespace ResimamisBackend.Controllers
             }
         }
 
+        [PropiaOCoordinadora(Voluntaria = "IdVoluntaria")]
         [HttpPost("entrada/{IdVoluntaria}")]
         public IActionResult Post(int IdVoluntaria)
         {
@@ -184,6 +185,7 @@ namespace ResimamisBackend.Controllers
             }
         }
 
+        [PropiaOCoordinadora(Voluntaria = "IdVoluntaria")]
         [HttpPost("salida/{IdVoluntaria}")]
         public IActionResult PostSalida(int IdVoluntaria)
         {
@@ -207,6 +209,7 @@ namespace ResimamisBackend.Controllers
         }
 
         /// <summary>Baja lógica: estado Eliminado (ámbito Asistencias).</summary>
+        [SoloCoordinadora]
         [HttpPost("delete")]
         public IActionResult Delete(int idAsistencia)
         {

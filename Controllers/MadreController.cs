@@ -14,6 +14,7 @@ namespace ResimamisBackend.Controllers
     {
         // GET: MadreController
         // GET: api/<ErroresController>
+        [SoloCoordinadora]
         [HttpGet]
         public IActionResult Get()
         {
@@ -60,6 +61,7 @@ namespace ResimamisBackend.Controllers
 
         }
 
+        [SoloCoordinadora]
         [HttpGet("id/{Id}")]
         public IActionResult GetMadre(int Id)
         {
@@ -87,6 +89,7 @@ namespace ResimamisBackend.Controllers
         /// Busca una madre activa por DNI (con sus bebés) para asociarle un bebé nuevo sin volver a
         /// registrarla. El alta del bebé es <c>POST api/Bebe</c> con <c>idMadre</c>.
         /// </summary>
+        [SoloCoordinadora]
         [HttpGet("dni/{dni}")]
         public IActionResult GetMadrePorDni(int dni)
         {
@@ -109,6 +112,7 @@ namespace ResimamisBackend.Controllers
             }
         }
 
+        [SoloCoordinadora]
         [HttpPost]
         public IActionResult Post(MADRE Madre)
         {
@@ -136,6 +140,7 @@ namespace ResimamisBackend.Controllers
 
         }
 
+        [SoloCoordinadora]
         [HttpPut("id/{Id}")]
         public IActionResult Put(MADRE madre, int Id)
         {
@@ -163,6 +168,7 @@ namespace ResimamisBackend.Controllers
 
         }
 
+        [SoloCoordinadora]
         [HttpPost("delete")]
         public IActionResult Delete(int idMadre)
         {

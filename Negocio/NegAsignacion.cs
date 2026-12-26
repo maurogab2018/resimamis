@@ -213,9 +213,10 @@ namespace ResimamisBackend.Negocio
                     idEstado = idEstadoAsignacionCreada
                 };
 
-                voluntariaRepositorio.asignarVoluntaria(seleccionada.IdVoluntaria);
                 db.ASIGNACION.Add(asignacion);
                 db.SaveChanges();
+                // Si está abrazando sigue "Abrazando": antes pasaba a figurar "Asignada".
+                AsignacionesAbiertas.RecalcularVoluntaria(db, seleccionada.IdVoluntaria);
 
                 respuestas.Add(new RespuestaAsignaciones
                 {
@@ -312,9 +313,10 @@ namespace ResimamisBackend.Negocio
                     idEstado = idEstadoAsignacionCreada,
                     idTarea = tarea.idTarea
                 };
-                voluntariaRepositorio.asignarVoluntaria(voluntaria.IdVoluntaria);
                 db.ASIGNACION.Add(asignacion);
                 db.SaveChanges();
+                // Si está abrazando sigue "Abrazando": antes pasaba a figurar "Asignada".
+                AsignacionesAbiertas.RecalcularVoluntaria(db, voluntaria.IdVoluntaria);
 
                 return new RespuestaAsignaciones
                 {
@@ -400,6 +402,8 @@ namespace ResimamisBackend.Negocio
                 // filtrar por "Sin abrazar" ya dentro del lock.
                 if (db.Database.IsRelational())
                     db.Database.ExecuteSqlRaw("SELECT pg_advisory_xact_lock(7311001)");
+                // También en fila con iniciar, cambiar y dar de baja, que tocan los mismos bebés.
+                BloqueosDb.Tomar(db, BloqueosDb.Abrazos);
 
                 var fechaHoy = NegConversorFecha.ObtenerFechaArgentina();
                 var fechaMesAnterior = fechaHoy.AddMonths(-1);
@@ -607,6 +611,13 @@ namespace ResimamisBackend.Negocio
             return presentes.Where(v => firmadas.Contains(v.IdVoluntaria)).ToList();
         }
         
+        private void ExigirBebeSinOtroAbrazoEnCurso(int idBebe, int idAsignacion)
+        {
+            if (AsignacionesAbiertas.DeHoy(db).Any(a =>
+                    a.idBebe == idBebe && a.idAsignacion != idAsignacion && a.fechaHoraInicio != null))
+                throw new ConflictException("Otra voluntaria ya está abrazando a ese bebé.");
+        }
+
         // En fila: dos inicios a la vez dejaban a una voluntaria con dos abrazos en curso.
         public bool registrarInicioAsignacionAbrazo(int idAsignacion) =>
             BloqueosDb.Ejecutar(db, BloqueosDb.Abrazos, () => registrarInicioAsignacionAbrazoSinBloqueo(idAsignacion));
@@ -635,6 +646,9 @@ namespace ResimamisBackend.Negocio
                 .Any(a => a.fechaHoraInicio != null && a.fechaHoraFin == null);
             if (yaTieneAbrazoEnCurso)
                 throw new ConflictException("La voluntaria ya tiene un abrazo en curso. Debe finalizarlo antes de iniciar otro.");
+
+            if (asignacion.idBebe.HasValue)
+                ExigirBebeSinOtroAbrazoEnCurso(asignacion.idBebe.Value, idAsignacion);
 
             var idEstadoVoluntaria = asignacion.idBebe.HasValue
                 ? estadoRepositorio.ObtenerIdVoluntariaAbrazando()
@@ -714,9 +728,7 @@ namespace ResimamisBackend.Negocio
             var (inicioHoyUtc, _) = NegConversorFecha.RangoDiaHoyArgentinaEnUtc();
             var idElimAsig = estadoRepositorio.ObtenerIdEstadoEliminado("Asignaciones");
             var idElimBebe = estadoRepositorio.ObtenerIdEstadoEliminado("Bebes");
-            var idElimVol = estadoRepositorio.ObtenerIdEstadoEliminado("Voluntarias");
             var idEstadoFinalizado = estadoRepositorio.ObtenerIdEstadoAsignacionFinalizado();
-            var idVolDisponible = estadoRepositorio.ObtenerIdVoluntariaDisponible();
             var idBebeSinAbrazar = estadoRepositorio.ObtenerIdBebeSinAbrazar();
 
             // Sin fin, y o bien el abrazo empezó (antes de hoy, o en cualquier momento si se
@@ -747,15 +759,6 @@ namespace ResimamisBackend.Negocio
                 .Distinct()
                 .ToList()
                 .ToHashSet();
-            var voluntariasConOtraAbierta = db.ASIGNACION.AsNoTracking()
-                .Where(a => a.fechaHoraFin == null
-                            && a.idEstado != idElimAsig
-                            && a.fechaHoraAsignacion >= inicioHoyUtc
-                            && !idsACerrar.Contains(a.idAsignacion))
-                .Select(a => a.idVoluntaria)
-                .Distinct()
-                .ToList()
-                .ToHashSet();
 
             var ahora = NegConversorFecha.ObtenerFechaArgentina();
 
@@ -764,12 +767,6 @@ namespace ResimamisBackend.Negocio
             {
                 foreach (var asignacion in asignaciones)
                 {
-                    var vol = db.VOLUNTARIA.FirstOrDefault(v => v.IdVoluntaria == asignacion.idVoluntaria);
-                    if (vol != null
-                        && vol.IdEstado != idElimVol
-                        && !voluntariasConOtraAbierta.Contains(vol.IdVoluntaria))
-                        PonerVoluntariaDisponible(vol);
-
                     if (asignacion.idBebe.HasValue && !bebesConOtraAbierta.Contains(asignacion.idBebe.Value))
                     {
                         var bebe = db.BEBE.FirstOrDefault(b => b.ID == asignacion.idBebe.Value);
@@ -798,6 +795,10 @@ namespace ResimamisBackend.Negocio
                 }
 
                 db.SaveChanges();
+
+                // Con otra asignación pendiente quedaba "Abrazando" sin estar abrazando.
+                foreach (var idVoluntaria in asignaciones.Select(a => a.idVoluntaria).Distinct())
+                    AsignacionesAbiertas.RecalcularVoluntaria(db, idVoluntaria);
                 tx.Commit();
             }
             catch
@@ -845,10 +846,13 @@ namespace ResimamisBackend.Negocio
 
         /// <summary>
         /// Baja lógica de la asignación. Si no había terminado, libera al bebé (Sin abrazar) y a la
-        /// voluntaria (Disponible): antes quedaban en Asignado/Asignada y el bebé ya no aparecía
-        /// como disponible. No se tocan si tienen otra asignación abierta.
+        /// voluntaria: antes quedaban en Asignado/Asignada y el bebé ya no aparecía como disponible.
+        /// Si la voluntaria tiene otra asignación de hoy, queda en el estado que le corresponde.
         /// </summary>
-        public bool eliminarAsignacion(int idAsignacion)
+        public bool eliminarAsignacion(int idAsignacion) =>
+            BloqueosDb.Ejecutar(db, BloqueosDb.Abrazos, () => eliminarAsignacionSinBloqueo(idAsignacion));
+
+        private bool eliminarAsignacionSinBloqueo(int idAsignacion)
         {
             var asignacion = asignacionRepositorio.consultarAsignacion(idAsignacion);
             var estabaAbierta = asignacion.fechaHoraFin == null;
@@ -868,12 +872,7 @@ namespace ResimamisBackend.Negocio
                             && a.idEstado != idElimAsig
                             && a.fechaHoraAsignacion >= inicioHoyUtc);
 
-            if (!otrasAbiertas.Any(a => a.idVoluntaria == asignacion.idVoluntaria))
-            {
-                var vol = db.VOLUNTARIA.FirstOrDefault(v => v.IdVoluntaria == asignacion.idVoluntaria);
-                if (vol != null)
-                    PonerVoluntariaDisponible(vol);
-            }
+            AsignacionesAbiertas.RecalcularVoluntaria(db, asignacion.idVoluntaria);
 
             if (asignacion.idBebe.HasValue && !otrasAbiertas.Any(a => a.idBebe == asignacion.idBebe))
             {
@@ -885,7 +884,49 @@ namespace ResimamisBackend.Negocio
             db.SaveChanges();
         }
 
-        public bool modificarAsignacion(int idAsignacion, RespuestaAsignaciones datos)
+        /// <summary>
+        /// Controles al cambiar la voluntaria o el bebé de una asignación que sigue abierta (las ya
+        /// terminadas se pueden corregir libremente).
+        /// </summary>
+        private void ValidarCambioEnAbierta(
+            ASIGNACION actual, VOLUNTARIA voluntariaNueva, int idVoluntaria, int? idBebeNuevo, bool quedaEmpezada)
+        {
+            var otras = AsignacionesAbiertas.DeHoy(db).AsNoTracking().Where(a => a.idAsignacion != actual.idAsignacion);
+
+            if (idVoluntaria != actual.idVoluntaria)
+            {
+                if (AsignacionesAbiertas.EsNoOperativa(db, voluntariaNueva.IdEstado))
+                    throw new ApplicationException("La voluntaria no está disponible (baja, inactiva o licencia).");
+
+                if (idBebeNuevo.HasValue && !RegistroEntradaHoy(idVoluntaria))
+                    throw new ApplicationException("La voluntaria no registró su entrada hoy: no se le puede pasar el abrazo.");
+            }
+
+            if (quedaEmpezada && (idVoluntaria != actual.idVoluntaria || actual.fechaHoraInicio == null)
+                && otras.Any(a => a.idVoluntaria == idVoluntaria && a.fechaHoraInicio != null))
+                throw new ConflictException("La voluntaria ya tiene un abrazo o tarea en curso.");
+
+            if (idBebeNuevo.HasValue && idBebeNuevo != actual.idBebe && otras.Any(a => a.idBebe == idBebeNuevo))
+                throw new ConflictException("Ese bebé ya está asignado a otra voluntaria.");
+            if (idBebeNuevo.HasValue && quedaEmpezada && actual.fechaHoraInicio == null)
+                ExigirBebeSinOtroAbrazoEnCurso(idBebeNuevo.Value, actual.idAsignacion);
+        }
+
+        /// <summary>Tiene una jornada de hoy abierta (entró y no se fue).</summary>
+        private bool RegistroEntradaHoy(int idVoluntaria)
+        {
+            var (inicioDia, finDia) = NegConversorFecha.RangoDiaHoyArgentinaEnUtc();
+            return db.ASISTENCIA.AsNoTracking().Any(a =>
+                a.IdVoluntaria == idVoluntaria
+                && a.FechaHoraIngreso >= inicioDia && a.FechaHoraIngreso < finDia
+                && a.FechaHoraSalida == null
+                && (a.Estado == null || a.Estado.nombre != "Eliminado"));
+        }
+
+        public bool modificarAsignacion(int idAsignacion, RespuestaAsignaciones datos) =>
+            BloqueosDb.Ejecutar(db, BloqueosDb.Abrazos, () => modificarAsignacionSinBloqueo(idAsignacion, datos));
+
+        private bool modificarAsignacionSinBloqueo(int idAsignacion, RespuestaAsignaciones datos)
         {
             var existentePrevio = asignacionRepositorio.consultarAsignacion(idAsignacion);
             AsegurarAsignacionNoEliminada(existentePrevio);
@@ -937,6 +978,9 @@ namespace ResimamisBackend.Negocio
                 && BebeFueraDelPrograma(bebeRepositorio.consultarBebe(idBebe.Value)))
                 throw new ApplicationException("El bebé ya egresó o fue dado de baja.");
 
+            if (fechaFin == null)
+                ValidarCambioEnAbierta(existentePrevio, voluntariaNueva, datos.idVoluntaria, idBebe, quedaEmpezada: fechaInicio != null);
+
             var idIniciado = estadoRepositorio.ObtenerIdEstadoAsignacionIniciado();
             var idFinalizado = estadoRepositorio.ObtenerIdEstadoAsignacionFinalizado();
 
@@ -981,14 +1025,8 @@ namespace ResimamisBackend.Negocio
                                 && a.idEstado != idElimAsig
                                 && a.fechaHoraAsignacion >= inicioHoyUtc);
 
-                // Igual que al finalizar: queda Disponible salvo que tenga otro abrazo/tarea en curso
-                // (las asignaciones de hoy sin iniciar no la dejan "Abrazando").
-                if (cambioVoluntaria && !otrasAbiertas.Any(a => a.idVoluntaria == idVoluntariaAnterior && a.fechaHoraInicio != null))
-                {
-                    var anterior = voluntariaRepositorio.consultarVoluntaria(idVoluntariaAnterior);
-                    PonerVoluntariaDisponible(anterior);
-                    voluntariaRepositorio.cambioEstadoVoluntaria(anterior);
-                }
+                if (cambioVoluntaria)
+                    AsignacionesAbiertas.RecalcularVoluntaria(db, idVoluntariaAnterior);
 
                 if (cambioBebe && idBebeAnterior.HasValue && !otrasAbiertas.Any(a => a.idBebe == idBebeAnterior))
                 {
@@ -1034,12 +1072,8 @@ namespace ResimamisBackend.Negocio
             else if (!esFinalizada && !esIniciada && (cambioVoluntaria || cambioBebe))
             {
                 // Sigue sin iniciar: la nueva voluntaria y el nuevo bebé quedan asignados.
-                var estVol = db.ESTADO.AsNoTracking().FirstOrDefault(e => e.ambito.nombre == "Voluntarias" && e.nombre == "Asignada");
-                if (cambioVoluntaria && estVol != null && !IdsEstadosVoluntariaNoOperativa().Contains(voluntariaNueva.IdEstado ?? 0))
-                {
-                    voluntariaNueva.IdEstado = estVol.idEstado;
-                    voluntariaRepositorio.cambioEstadoVoluntaria(voluntariaNueva);
-                }
+                if (cambioVoluntaria)
+                    AsignacionesAbiertas.RecalcularVoluntaria(db, datos.idVoluntaria);
                 var estBebe = db.ESTADO.AsNoTracking().FirstOrDefault(e => e.ambito.nombre == "Bebes" && e.nombre == "Asignado");
                 if (cambioBebe && idBebe.HasValue && estBebe != null)
                     bebeRepositorio.cambioEstadoBebe(bebeRepositorio.consultarBebe(idBebe.Value), estBebe.idEstado);

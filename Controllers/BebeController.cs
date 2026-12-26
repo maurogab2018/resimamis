@@ -204,6 +204,7 @@ namespace ResimamisBackend.Controllers
             }
         }
 
+        [SoloCoordinadora]
         [HttpPost]
         public IActionResult post([FromBody] JsonElement body)
         {
@@ -234,6 +235,7 @@ namespace ResimamisBackend.Controllers
         public class RequestCambioSala { public int idSala { get; set; } }
 
         /// <summary>Mueve el bebé a otra sala (panel de salas: arrastrar el bebé a otra columna).</summary>
+        [SoloCoordinadora]
         [HttpPut("{id:int}/sala")]
         public IActionResult PutSala(int id, [FromBody] RequestCambioSala body)
         {
@@ -278,6 +280,7 @@ namespace ResimamisBackend.Controllers
         }
 
         /// <summary>Actualiza el estado operativo del bebé (Sin abrazar / Asignado / Abrazado). No usa Eliminado.</summary>
+        [SoloCoordinadora]
         [HttpPut("id/{idBebe}/estado")]
         public IActionResult PutEstado(int idBebe, [FromBody] JsonElement body)
         {
@@ -301,6 +304,10 @@ namespace ResimamisBackend.Controllers
             {
                 return ApiResults.NotFound(ex.Message);
             }
+            catch (ConflictException ex)
+            {
+                return ApiResults.Conflict(ex.Message);
+            }
             catch (ApplicationException ex)
             {
                 return ApiResults.BadRequest(ex.Message);
@@ -311,6 +318,7 @@ namespace ResimamisBackend.Controllers
             }
         }
 
+        [SoloCoordinadora]
         [HttpPost("delete")]
         public IActionResult Delete(int idBebe)
         {
@@ -322,6 +330,10 @@ namespace ResimamisBackend.Controllers
             catch (NotFoundException ex)
             {
                 return ApiResults.NotFound(ex.Message);
+            }
+            catch (ConflictException ex)
+            {
+                return ApiResults.Conflict(ex.Message);
             }
             catch (ApplicationException ex)
             {

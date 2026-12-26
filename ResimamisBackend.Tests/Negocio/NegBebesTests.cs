@@ -191,7 +191,8 @@ public class NegBebesTests
         _bebeRepo.Setup(r => r.consultarBebe(1)).Returns(new BEBE { ID = 1, Estado = new ESTADO { nombre = "Sin abrazar" } });
         _bebeRepo.Setup(r => r.cambioEstadoBebe(It.IsAny<BEBE>(), 2)).Returns(true);
 
-        var result = Sut.actualizarEstadoBebe(1, 2);
+        using var db = TestDb.Crear();
+        var result = SutConDb(db).actualizarEstadoBebe(1, 2);
 
         Assert.NotNull(result);
         _bebeRepo.Verify(r => r.cambioEstadoBebe(It.IsAny<BEBE>(), 2), Times.Once);

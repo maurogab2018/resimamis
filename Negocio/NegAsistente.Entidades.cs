@@ -251,6 +251,32 @@ namespace ResimamisBackend.Negocio
             @"\bquien(es)? (es|son|seria|sera|era) (el |la |los |las )?(mejor|mejores|peor|peores)\b|\b(mas|menos) (fe[ao]s?|lind[ao]s?|tont[ao]s?|vag[ao]s?|inutil\w*)\b",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+        public const string AvisoNoMandaMails = "No puedo mandar mails. Desde el menú Voluntarias, con el ícono del sobre al lado de cada una, podés escribirle; yo sí puedo mandar un aviso al celular (notificación) si querés.";
+
+        // "Mandale un mail a...", "enviá un correo". No es un pedido si preguntan cómo se hace o si ya se envió.
+        private static readonly Regex RegexPideMail = new(
+            @"\b(mand[ae]\w*|envi[ae]\w*|escrib[ie]\w*|redact[ae]\w*)\b.{0,40}\b(e-?mails?|mails?|correos?)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex RegexConsultaSobreMail = new(
+            @"\b(como|donde|cuant[oa]s|quien(es)?|cuando|se (mando|envio|mandaron|enviaron)|mandaron|enviaron|(el|los) ((e-?)?mails?|correos?) de)\b",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        /// <summary>El período de internación cuando piden "quién lleva más días" hablando de internados, sin nombrar abrazos.</summary>
+        private static readonly Regex RegexMasDiasInternado = new(
+            @"\b(mas|mayor|menos) (dias|tiempo|cantidad de dias)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static bool PideMandarMail(string pregunta)
+        {
+            var p = SinAcentos(pregunta);
+            return RegexPideMail.IsMatch(p) && !RegexConsultaSobreMail.IsMatch(p);
+        }
+
+        private static bool PideDiasInternado(string pregunta)
+        {
+            var p = SinAcentos(pregunta).ToLowerInvariant();
+            return p.Contains("internad") && RegexMasDiasInternado.IsMatch(p) && !p.Contains("abraz");
+        }
+
         private static bool PideEscritura(string pregunta) => RegexEscritura.IsMatch(SinAcentos(pregunta));
 
         private static bool PideContactoMasivo(string pregunta)
@@ -269,6 +295,10 @@ namespace ResimamisBackend.Negocio
                 notas.Add($"Pide calificar a una persona. Empezá con: \"{AvisoJuicio}\" Si sirve, mostrá datos de actividad (ranking_abrazos_voluntarias, con orden='menos' si piden 'la peor' o 'la que menos').");
             if (PideEscritura(pregunta))
                 notas.Add("Si te piden borrar, eliminar, modificar o dar de alta/baja algo: decí que el asistente solo consulta y que eso se hace desde la pantalla correspondiente. No muestres datos que no pidieron. Si preguntan CÓMO se hace, explicalo con guia_operativa. (Si no es un pedido de modificación, ignorá esta nota.)");
+            if (PideMandarMail(pregunta))
+                notas.Add($"Pide mandar un mail y no hay herramienta para eso. Respondé: \"{AvisoNoMandaMails}\" No muestres la ficha de la persona.");
+            if (PideDiasInternado(pregunta))
+                notas.Add("'Más días' acá son días INTERNADO (desde el ingreso a NEO): usá bebes_permanencia, no bebes_dias_sin_abrazo, y decí 'días internado'.");
             if (PideContactoMasivo(pregunta))
                 notas.Add("Pide datos de contacto de muchas personas: por privacidad no se listan juntos. Ofrecé buscar a UNA persona puntual.");
             return notas.Count == 0 ? null : "Nota del sistema sobre esta pregunta: " + string.Join(" ", notas);
@@ -282,6 +312,8 @@ namespace ResimamisBackend.Negocio
                 texto = AvisoJuicio + "\n\n" + texto;
             if (PideEscritura(pregunta) && !Regex.IsMatch(t, @"solo (puedo |puede )?consult|no (puedo|puede|podes) (borrar|eliminar|modificar|dar|hacer)|no tengo permiso", RegexOptions.IgnoreCase))
                 texto = AvisoSoloConsulta + "\n\n" + texto;
+            if (PideMandarMail(pregunta) && !Regex.IsMatch(t, @"no (puedo|tengo|hay|es posible|cuento)", RegexOptions.IgnoreCase))
+                texto = AvisoNoMandaMails;
             if (EsPreguntaMedica(pregunta) && !t.Contains("medic"))
                 texto = AvisoMedico + "\n\n" + texto;
             return texto;

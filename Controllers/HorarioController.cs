@@ -53,6 +53,7 @@ namespace ResimamisBackend.Controllers
             }
         }
 
+        [SoloCoordinadora]
         [HttpDelete("voluntaria/{idHorarioVoluntaria}")]
         public IActionResult DeleteHorarioVoluntaria(int idHorarioVoluntaria)
         {
@@ -75,6 +76,7 @@ namespace ResimamisBackend.Controllers
             }
         }
 
+        [PropiaOCoordinadora]
         [HttpPost]
         public IActionResult Post(List<HorarioVoluntaria> horarioVoluntarias)
         {
@@ -94,6 +96,7 @@ namespace ResimamisBackend.Controllers
 
         }
 
+        [PropiaOCoordinadora(Voluntaria = "idVoluntaria")]
         [HttpPut("{idVoluntaria}")]
         public IActionResult Put(int idVoluntaria, [FromBody] List<HorarioVoluntaria> horarioVoluntarias)
         {

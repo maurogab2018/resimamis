@@ -156,8 +156,13 @@ namespace ResimamisBackend.Negocio
             return normalizados;
         }
 
-        public bool eliminarVoluntaria(int id)
+        // En fila con los abrazos: no se puede iniciar uno mientras se la da de baja.
+        public bool eliminarVoluntaria(int id) =>
+            BloqueosDb.Ejecutar(db, BloqueosDb.Abrazos, () => eliminarVoluntariaSinBloqueo(id));
+
+        private bool eliminarVoluntariaSinBloqueo(int id)
         {
+            AsignacionesAbiertas.CancelarPendientesDeVoluntaria(db, id);
             var ok = voluntariaRepositorio.eliminarVoluntaria(id);
             var voluntaria = voluntariaRepositorio.consultarVoluntaria(id);
             registroActividad.Registrar(TiposMovimientoActividad.Baja, TiposRegistroActividad.Voluntaria, id, DescripcionActividad(voluntaria));
@@ -197,7 +202,10 @@ namespace ResimamisBackend.Negocio
                 Horarios = horarios
             };
 
-        public bool modificarVoluntaria(VOLUNTARIA voluntaria,int id)
+        public bool modificarVoluntaria(VOLUNTARIA voluntaria, int id) =>
+            BloqueosDb.Ejecutar(db, BloqueosDb.Abrazos, () => modificarVoluntariaSinBloqueo(voluntaria, id));
+
+        private bool modificarVoluntariaSinBloqueo(VOLUNTARIA voluntaria, int id)
         {
             var voluntariaModificar = voluntariaRepositorio.consultarVoluntaria(id);
             ValidarVoluntaria(voluntaria, validarEstado: voluntaria.IdEstado.HasValue && voluntaria.IdEstado.Value > 0);
@@ -210,6 +218,9 @@ namespace ResimamisBackend.Negocio
             // El PUT también puede dar de baja mandando el estado Eliminado.
             var idElim = estadoRepositorio.ObtenerIdEstadoEliminado("Voluntarias");
             var estabaEliminada = voluntariaModificar.IdEstado == idElim;
+            if (voluntaria.IdEstado is > 0 && voluntaria.IdEstado != voluntariaModificar.IdEstado
+                && AsignacionesAbiertas.EsNoOperativa(db, voluntaria.IdEstado))
+                AsignacionesAbiertas.CancelarPendientesDeVoluntaria(db, id);
             var ok = voluntariaRepositorio.modificarVoluntaria(voluntaria, voluntariaModificar);
             if (!estabaEliminada && voluntariaModificar.IdEstado == idElim)
                 registroActividad.Registrar(TiposMovimientoActividad.Baja, TiposRegistroActividad.Voluntaria, id, DescripcionActividad(voluntariaModificar));

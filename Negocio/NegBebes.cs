@@ -192,7 +192,10 @@ namespace ResimamisBackend.Negocio
             return repositorioBebe.consultarBebe(id);
         }
 
-        public bool modificarBebe(BEBE bebe)
+        public bool modificarBebe(BEBE bebe) =>
+            BloqueosDb.Ejecutar(db, BloqueosDb.Abrazos, () => modificarBebeSinBloqueo(bebe));
+
+        private bool modificarBebeSinBloqueo(BEBE bebe)
         {
             var resultado = new ResultadoValidacion();
             ValidarCamposBebe(bebe, resultado);
@@ -213,6 +216,8 @@ namespace ResimamisBackend.Negocio
 
             // Cargar la fecha de salida es la baja por egreso del NEO (ver BebeRepositorio.modificarBebe).
             var teniaSalida = bebeModificar.FechaSalida.HasValue;
+            if (!teniaSalida && bebe.FechaSalida.HasValue)
+                AsignacionesAbiertas.CancelarPendientesDeBebe(db, bebe.ID, permitirEnCurso: true);
             var ok = repositorioBebe.modificarBebe(bebe, bebeModificar);
             if (!teniaSalida && bebeModificar.FechaSalida.HasValue)
                 registroActividad.Registrar(TiposMovimientoActividad.Baja, TiposRegistroActividad.Bebe, bebeModificar.ID, DescripcionActividad(bebeModificar));
@@ -235,8 +240,12 @@ namespace ResimamisBackend.Negocio
             return true;
         }
 
-        public bool eliminarBebe(int idBebe)
+        public bool eliminarBebe(int idBebe) =>
+            BloqueosDb.Ejecutar(db, BloqueosDb.Abrazos, () => eliminarBebeSinBloqueo(idBebe));
+
+        private bool eliminarBebeSinBloqueo(int idBebe)
         {
+            AsignacionesAbiertas.CancelarPendientesDeBebe(db, idBebe, permitirEnCurso: false);
             var ok = repositorioBebe.eliminarBebeLogico(idBebe);
             var bebe = repositorioBebe.consultarBebe(idBebe);
             registroActividad.Registrar(TiposMovimientoActividad.Baja, TiposRegistroActividad.Bebe, idBebe, DescripcionActividad(bebe));
@@ -272,6 +281,19 @@ namespace ResimamisBackend.Negocio
             // Un bebé dado de baja con POST delete volvía a "Sin abrazar" y aparecía para abrazo.
             if (string.Equals(bebe.Estado?.nombre, "Eliminado", StringComparison.OrdinalIgnoreCase))
                 throw new ApplicationException("El bebé está dado de baja; no se puede cambiar el estado operativo.");
+
+            // El estado sale de las asignaciones: forzarlo dejaba al bebé con dos voluntarias
+            // ("Sin abrazar" teniendo una) o fuera de los disponibles ("Asignado" sin ninguna).
+            var pedido = repositorioBebe.listarEstadosBebes().First(e => e.idEstado == idEstado).nombre;
+            var pideLibre = string.Equals(pedido, "Sin abrazar", StringComparison.OrdinalIgnoreCase);
+            var abiertas = AsignacionesAbiertas.DeHoy(db).Where(a => a.idBebe == idBebe);
+            var tieneAsignacion = abiertas.Any();
+            if (pideLibre && tieneAsignacion)
+                throw new ConflictException("El bebé tiene una asignación sin terminar: finalizala o eliminala primero.");
+            if (!pideLibre && !tieneAsignacion)
+                throw new ApplicationException("El bebé no tiene una asignación abierta: ese estado se pone solo al asignarlo.");
+            if (string.Equals(pedido, "Abrazado", StringComparison.OrdinalIgnoreCase) && !abiertas.Any(a => a.fechaHoraInicio != null))
+                throw new ApplicationException("El abrazo todavía no empezó: ese estado se pone solo al iniciarlo.");
 
             repositorioBebe.cambioEstadoBebe(bebe, idEstado);
             return repositorioBebe.consultarBebe(idBebe);

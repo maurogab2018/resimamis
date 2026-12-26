@@ -184,6 +184,7 @@ namespace ResimamisBackend.Controllers
             }
         }
 
+        [PropiaOCoordinadora]
         [HttpPost("registrarDetalleAsignacion")]
         public IActionResult Post(List<RequestDetalleAsignacion> request)
         {
@@ -210,6 +211,7 @@ namespace ResimamisBackend.Controllers
             }
         }
 
+        [SoloCoordinadora]
         [HttpPost("generar")]
         public IActionResult Post()
         {
@@ -238,6 +240,7 @@ namespace ResimamisBackend.Controllers
 
 
         /// <summary>Asigna un bebé a una voluntaria. Body: idVoluntaria + idTarea (id del bebé).</summary>
+        [SoloCoordinadora]
         [HttpPost("generarTarea")]
         public IActionResult PostAsignacion(RequestAsignacionTarea request)
         {
@@ -266,6 +269,7 @@ namespace ResimamisBackend.Controllers
         }
 
         /// <summary>Asigna una tarea del catálogo (tabla TAREA) a una voluntaria.</summary>
+        [SoloCoordinadora]
         [HttpPost("generarTareaCatalogo")]
         public IActionResult PostAsignacionTareaCatalogo(RequestAsignacionTarea request)
         {
@@ -293,6 +297,7 @@ namespace ResimamisBackend.Controllers
         }
 
         /// <summary>Asigna bebés a voluntarias. idTareas = ids de bebé (BEBE.ID).</summary>
+        [SoloCoordinadora]
         [HttpPost("generarTareas")]
         public IActionResult PostAsignaciones(RequestAsignacionTareas request)
         {
@@ -321,6 +326,7 @@ namespace ResimamisBackend.Controllers
         }
 
         /// <summary>Asigna tareas del catálogo a voluntarias. idTareas = ids de TAREA.</summary>
+        [SoloCoordinadora]
         [HttpPost("generarTareasPorId")]
         [HttpPost("generarTareasCatalogo")]
         public IActionResult PostAsignacionesPorIdTarea(RequestAsignacionTareas request)
@@ -348,6 +354,7 @@ namespace ResimamisBackend.Controllers
             }
         }
 
+        [PropiaOCoordinadora(Asignacion = "idAsignacion")]
         [HttpPost("iniciarAbrazo/{idAsignacion}")]
         public IActionResult PostIniciarAbrazado(int idAsignacion)
         {
@@ -374,6 +381,7 @@ namespace ResimamisBackend.Controllers
             }
         }
 
+        [SoloCoordinadora]
         [HttpDelete("id/{idAsignacion}")]
         public IActionResult DeleteAsignacion(int idAsignacion)
         {
@@ -400,6 +408,7 @@ namespace ResimamisBackend.Controllers
             }
         }
 
+        [SoloCoordinadora]
         [HttpPut("id/{idAsignacion}")]
         public IActionResult PutModificarAsignacion(int idAsignacion, RespuestaAsignaciones datos)
         {
@@ -426,6 +435,7 @@ namespace ResimamisBackend.Controllers
             }
         }
 
+        [PropiaOCoordinadora]
         [HttpPost("finalizarAbrazo")]
         public IActionResult PostFinalizarAbrazado(ResquestFinalizarAbrazo request)
         {
@@ -515,6 +525,7 @@ namespace ResimamisBackend.Controllers
         /// anteriores) y las asignaciones de días anteriores que nunca se iniciaron. Las asignaciones
         /// de hoy todavía sin iniciar quedan como están. Devuelve la cantidad cerrada.
         /// </summary>
+        [SoloCoordinadora]
         [HttpPost("resetearAbrazosColgados")]
         public IActionResult PostResetearAbrazosColgados()
         {

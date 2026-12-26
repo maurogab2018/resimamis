@@ -522,6 +522,39 @@ public class NegAsistenteRobustezTests
         await Preguntar(Crear(openAi), pregunta);
         Assert.Contains(esperado, openAi.Cuerpos[0]);
     }
+
+    [Theory]
+    [InlineData("Mandale un mail a Mauro Prueba Mail")]
+    [InlineData("enviá un correo a Paula avisando el turno")]
+    public async Task PedidoDeMandarMail_DiceQueNoPuede(string pregunta)
+    {
+        var openAi = new OpenAiFalso(() => Texto("He encontrado a Mauro, que es una coordinadora activa."));
+        var r = await Preguntar(Crear(openAi), pregunta);
+        Assert.Equal(NegAsistente.AvisoNoMandaMails, r.Respuesta);
+        Assert.Contains("Nota del sistema", openAi.Cuerpos[0]);
+    }
+
+    [Theory]
+    [InlineData("mandame el mail de Paula")]
+    [InlineData("como mando un mail a una voluntaria")]
+    [InlineData("cual es el mail de Micaela Torres")]
+    public async Task PreguntasSobreMails_NoSeConfundenConUnPedido(string pregunta)
+    {
+        var r = await Preguntar(Crear(new OpenAiFalso(() => Texto("Listo, te paso el dato."))), pregunta);
+        Assert.Equal("Listo, te paso el dato.", r.Respuesta);
+    }
+
+    [Theory]
+    [InlineData("¿Cuántos bebés hay internados y quién lleva más días?", true)]
+    [InlineData("que bebe lleva mas tiempo internado", true)]
+    [InlineData("que bebe internado lleva mas dias sin abrazo", false)]
+    public async Task MasDiasInternado_NoEsDiasSinAbrazo(string pregunta, bool llevaNota)
+    {
+        var openAi = new OpenAiFalso(() => Texto("Listo."));
+        await Preguntar(Crear(openAi), pregunta);
+        Assert.Equal(llevaNota, openAi.Cuerpos[0].Contains("bebes_permanencia, no bebes_dias_sin_abrazo"));
+    }
+
     [Fact]
     public async Task AnioInventado_SinHerramientas_ObligaAConsultar()
     {

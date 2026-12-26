@@ -8,6 +8,7 @@ public interface INegUsuarios
 {
     bool EsCoordinadoraPorDni(int dni);
     bool EsSesionOperativaPorDni(int dni);
+    int? IdVoluntariaPorDni(int dni);
     void ValidarCoordinadora(int dniSolicitante);
     RespuestaLogin Loguear(RequestLogin usuario);
     AltaUsuarioRespuesta RegistrarUsuario(int dniSolicitante, USUARIO usuario);

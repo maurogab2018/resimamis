@@ -14,6 +14,7 @@ namespace ResimamisBackend.Controllers
         /// opcional <c>tipo</c>: Madre, Bebe o Voluntaria. El detalle de cada registro se consulta
         /// con el GET por id del recurso (api/Madre/id/{id}, api/Bebe/id/{id}, api/Voluntaria/id/{id}).
         /// </summary>
+        [SoloCoordinadora]
         [HttpGet("historial")]
         public IActionResult GetHistorial([FromQuery] string? tipo)
         {

@@ -664,7 +664,7 @@ namespace ResimamisBackend.Negocio
             - "Horas / minutos de abrazo" → duracion_abrazos con el período pedido (trae el total de minutos): convertí a horas. No respondas con la cantidad de abrazos.
             - "Bebés que ingresaron / egresaron este mes" → los Datos rápidos (bebesIngresadosEsteMes / bebesEgresadosEsteMes) o conteos_generales.
             - "Turnos": los turnos son Mañana y Tarde (y los que aparezcan en los horarios); para quién viene en cada turno → dias_turnos_voluntarias.
-            - "Bebé que está hace menos / más tiempo internado" → bebes_permanencia (días desde el ingreso a NEO), no días sin abrazo.
+            - "Bebé que está hace menos / más tiempo internado" → bebes_permanencia (días desde el ingreso a NEO), no días sin abrazo. "¿Cuántos internados hay y quién lleva más días?" también son días INTERNADO: solo son días sin abrazo si lo dicen.
             - "¿Funciona el sistema? / ¿estás andando?" → confirmá que sí, que estás funcionando, y mostrá 3 o 4 datos copiados textualmente de los Datos rápidos (sección hoy) como prueba.
             - NUNCA escribas un número que no venga de los Datos rápidos o de una herramienta. Si no lo tenés, consultá una herramienta.
             - "Voluntarias que dejaron de venir" → alertas_y_prioridades (voluntariasSinVenir). Si la lista está vacía, decí que ninguna lleva más de ese umbral de días sin venir; no lo confundas con que hoy nadie fichó.
@@ -775,6 +775,14 @@ namespace ResimamisBackend.Negocio
             """;
         }
 
+        /// <summary>De más a menos días: venía por apellido y el modelo no encontraba al que lleva más.</summary>
+        private EstadisticaPermanenciaBebesRespuesta PermanenciaOrdenada()
+        {
+            var permanencia = negDashboard.ObtenerPermanenciaBebes();
+            permanencia.Bebes = permanencia.Bebes.OrderByDescending(b => b.DiasPermanencia).ToList();
+            return permanencia;
+        }
+
         private static List<OpenAiTool> DefinirHerramientas() =>
         [
             Tool("conteos_generales", "Totales actuales de TODO Resimamis en una consulta: bebés activos (y por sala), bebés históricos por estado, voluntarias por rol (coordinadoras incluidas), mamás, insumos cargados / bajo mínimo / unidades, salas. Usala para cualquier '¿cuántos/cuántas X hay?' general."),
@@ -828,7 +836,7 @@ namespace ResimamisBackend.Negocio
                 }
             },
             Tool("bebes_rango_edades", "Distribución de bebés activos por rango de edad en días."),
-            Tool("bebes_permanencia", "Tiempo de permanencia en NEO de bebés activos (días desde ingreso)."),
+            Tool("bebes_permanencia", "Días INTERNADO de cada bebé activo (desde su ingreso a NEO), de más a menos: el primero es el que lleva más tiempo. Para '¿quién lleva más días / más tiempo internado?'. No es lo mismo que días sin abrazo."),
             Tool("bebes_disponibles_abrazo", "Lista de bebés disponibles para abrazo HOY (sin abrazo iniciado). Solo lectura."),
             Tool("voluntarias_libres", "Lista de voluntarias libres HOY para asignar abrazo. Solo lectura."),
             new OpenAiTool
@@ -1320,7 +1328,7 @@ namespace ResimamisBackend.Negocio
                         ? Json(AbrazosBebe(args))
                         : Json(negDashboard.ObtenerDuracionAbrazos(DesdeOpcional(args), HastaOpcional(args))),
                     "bebes_rango_edades" => Json(negDashboard.ObtenerRangoEdadesBebes()),
-                    "bebes_permanencia" => Json(negDashboard.ObtenerPermanenciaBebes()),
+                    "bebes_permanencia" => Json(PermanenciaOrdenada()),
                     "bebes_disponibles_abrazo" => Json(ResumirBebesDisponiblesAbrazo()),
                     "voluntarias_libres" => Json(ResumirVoluntariasLibres()),
                     "generar_asignaciones_abrazos" => Json(GenerarAsignacionesAbrazos(args)),

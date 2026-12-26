@@ -91,6 +91,7 @@ namespace ResimamisBackend.Controllers
             }
         }
 
+        [SoloCoordinadora]
         [HttpPost]
         public IActionResult Post(SALA sala)
         {
@@ -117,6 +118,7 @@ namespace ResimamisBackend.Controllers
             }
         }
 
+        [SoloCoordinadora]
         [HttpPut("id/{idSala}")]
         public IActionResult Put(int idSala, SALA sala)
         {
@@ -143,6 +145,7 @@ namespace ResimamisBackend.Controllers
             }
         }
 
+        [SoloCoordinadora]
         [HttpPost("delete")]
         public IActionResult Delete(int idSala)
         {
