@@ -31,6 +31,7 @@ public class EstadosAsignacionTests
         Ambito(3, "Asignaciones", "Creada", "Iniciado", "Finalizado", "Eliminado");
         Ambito(4, "Usuarios", "Creado", "Eliminado");
         Ambito(5, "Asistencias", "Creada", "Eliminado");
+        db.ROL.Add(new ROL { IdRol = 3, Nombre = "Coordinadora", Descripcion = "Gestión" });
         db.TAREA.Add(new TAREA { idTarea = 1, nombre = "Ordenar" });
         foreach (var v in new[] { 1, 2, 3 })
         {
@@ -222,6 +223,26 @@ public class EstadosAsignacionTests
         Assert.Throws<ConflictException>(() => Bebes().actualizarEstadoBebe(10, estados["Bebes.Sin abrazar"]));
         Assert.Throws<ApplicationException>(() => Bebes().actualizarEstadoBebe(11, estados["Bebes.Asignado"]));
         Assert.Throws<ApplicationException>(() => Bebes().actualizarEstadoBebe(10, estados["Bebes.Abrazado"]));
+    }
+
+    [Fact]
+    public void VoluntariaQueVuelve_PuedeRecibirUnAccesoNuevo()
+    {
+        db.VOLUNTARIA.Single(v => v.IdVoluntaria == 2).IdRol = 3;
+        const int dni = 30111222;
+        db.USUARIO.Single(u => u.IdVoluntaria == 1).Dni = dni;
+        db.SaveChanges();
+        USUARIO Nuevo(int idVoluntaria) => new() { Dni = dni, IdVoluntaria = idVoluntaria, Contrasena = "Nueva1234" };
+
+        // Con la voluntaria activa el DNI sigue ocupado.
+        db.VOLUNTARIA.Add(new VOLUNTARIA { IdVoluntaria = 4, Dni = dni, Nombre = "Vol1", Apellido = "Test", Mail = "v1@test.com", IdEstado = estados["Voluntarias.Disponible"] });
+        db.SaveChanges();
+        Assert.Throws<ConflictException>(() => Usuarios().RegistrarUsuario(2, Nuevo(4)));
+
+        Voluntarias().eliminarVoluntaria(1);
+        Usuarios().RegistrarUsuario(2, Nuevo(4));
+        Assert.Equal(4, Usuarios().IdVoluntariaPorDni(dni));
+        Assert.True(Usuarios().EsSesionOperativaPorDni(dni));
     }
 
     [Fact]

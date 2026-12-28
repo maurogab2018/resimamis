@@ -214,6 +214,7 @@ namespace ResimamisBackend.Negocio
             if (usuarioRepositorio.VoluntariaTieneUsuarioActivo(usuario.IdVoluntaria))
                 throw new ConflictException("La voluntaria ya tiene un usuario asociado.");
 
+            RetirarAccesosDeVoluntariasDadasDeBaja(usuario.Dni);
             if (usuarioRepositorio.ExisteUsuarioOperativoConDni(usuario.Dni))
                 throw new ConflictException("Usuario con ese Dni ya creado");
 
@@ -235,6 +236,21 @@ namespace ResimamisBackend.Negocio
             db.USUARIO.Add(usuario);
             db.SaveChanges();
             return true;
+        }
+
+        /// <summary>
+        /// Voluntaria dada de baja que vuelve y se carga de nuevo: su acceso viejo ya no sirve pero
+        /// seguía ocupando el DNI y no se le podía crear otro.
+        /// </summary>
+        private void RetirarAccesosDeVoluntariasDadasDeBaja(int dni)
+        {
+            var ids = db.USUARIO.AsNoTracking()
+                .Where(u => u.Dni == dni && db.VOLUNTARIA.Any(v => v.IdVoluntaria == u.IdVoluntaria
+                    && v.Estado != null && v.Estado.nombre == "Eliminado"))
+                .Select(u => u.IdUsuario)
+                .ToList();
+            foreach (var id in ids)
+                usuarioRepositorio.EliminarLogico(id);
         }
 
         public List<UsuarioListado> ListarUsuarios(int dniSolicitante)
