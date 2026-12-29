@@ -106,6 +106,9 @@ namespace ResimamisBackend.Negocio
 
         // ---------- Períodos ----------
 
+        /// <summary>Los reportes aceptan hasta 731 días (RangoFechasArgentinaEnUtc): "todo" con más daba error en vez del dato.</summary>
+        public const int MaxDiasRango = 730;
+
         private const string PeriodosValidos =
             "hoy, ayer, anteayer, esta_semana, semana_pasada, este_mes, mes_pasado, ultimos_N_dias, ultimos_N_meses, quincena, trimestre, semestre, este_anio, anio_pasado, todo, un mes (2026-10 u octubre) o un año (2026)";
 
@@ -116,7 +119,7 @@ namespace ResimamisBackend.Negocio
         private static readonly Regex RegexMesConAnio = new(@"^(?:mes_(?:de_)?)?([a-z]+)(?:_(?:de_|del_)?(\d{4}))?$", RegexOptions.Compiled);
 
         /// <summary>Períodos menos comunes. <paramref name="t"/> llega en minúsculas, sin tildes y con _ por espacio.</summary>
-        private static bool TryPeriodoExtendido(string t, DateTime hoy, out (DateTime Inicio, DateTime Fin) rango)
+        public static bool TryPeriodoExtendido(string t, DateTime hoy, out (DateTime Inicio, DateTime Fin) rango)
         {
             rango = default;
             hoy = hoy.Date;
@@ -155,7 +158,7 @@ namespace ResimamisBackend.Negocio
                 case "historico":
                 case "desde_siempre":
                 case "todo_el_tiempo":
-                    rango = (hoy.AddYears(-10), hoy);
+                    rango = (hoy.AddDays(-MaxDiasRango), hoy);
                     return true;
             }
 
@@ -168,7 +171,7 @@ namespace ResimamisBackend.Negocio
                     : unidad.StartsWith("mes") ? hoy.AddMonths(-Math.Min(cantidad, 120)).AddDays(1)
                     : unidad.StartsWith("an") ? hoy.AddYears(-Math.Min(cantidad, 10)).AddDays(1)
                     : hoy.AddDays(-Math.Min(cantidad, 3650) + 1);
-                rango = (inicio, hoy);
+                rango = (inicio < hoy.AddDays(-MaxDiasRango) ? hoy.AddDays(-MaxDiasRango) : inicio, hoy);
                 return true;
             }
 

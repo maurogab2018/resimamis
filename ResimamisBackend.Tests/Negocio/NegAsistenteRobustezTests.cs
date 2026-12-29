@@ -759,4 +759,17 @@ public class NegAsistenteRobustezTests
         Assert.Contains("Prematurez 32 semanas", enviado);
         Assert.Contains("\"total\":1,", enviado);
     }
+
+    [Theory]
+    [InlineData("todo")]
+    [InlineData("desde_siempre")]
+    [InlineData("ultimos_9999_dias")]
+    [InlineData("ultimos_10_anios")]
+    [InlineData("ultimos_48_meses")]
+    public void PeriodosLargos_EntranEnElMaximoDeLosReportes(string periodo)
+    {
+        Assert.True(NegAsistente.TryPeriodoExtendido(periodo, new DateTime(2026, 12, 29), out var r));
+        NegConversorFecha.RangoFechasArgentinaEnUtc(r.Inicio, r.Fin);
+        Assert.Equal(NegAsistente.MaxDiasRango, (r.Fin - r.Inicio).Days);
+    }
 }
