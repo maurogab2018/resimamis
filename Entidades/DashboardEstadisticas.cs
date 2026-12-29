@@ -277,6 +277,9 @@ namespace ResimamisBackend.Entidades
         public int TotalAbrazos { get; set; }
         public int AbrazosFinalizados { get; set; }
         public List<AbrazoVoluntariaDashboardItem> Abrazos { get; set; } = new();
+        /// <summary>Primero y último abrazo hechos de verdad en el período (Abrazos trae solo los 50 más recientes, con cierres automáticos).</summary>
+        public AbrazoVoluntariaDashboardItem? PrimerAbrazo { get; set; }
+        public AbrazoVoluntariaDashboardItem? UltimoAbrazo { get; set; }
     }
 
     public class AbrazoVoluntariaDashboardItem

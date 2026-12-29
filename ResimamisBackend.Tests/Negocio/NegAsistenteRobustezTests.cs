@@ -772,4 +772,129 @@ public class NegAsistenteRobustezTests
         NegConversorFecha.RangoFechasArgentinaEnUtc(r.Inicio, r.Fin);
         Assert.Equal(NegAsistente.MaxDiasRango, (r.Fin - r.Inicio).Days);
     }
+
+    // ---------- Respuestas equivocadas del 29/12 ----------
+
+    private static NegAsistente ConBebes(HttpMessageHandler h)
+    {
+        var bebes = new Mock<INegBebes>();
+        bebes.Setup(b => b.listarBebes()).Returns(new List<BEBE>
+        {
+            new() { ID = 1, nombre = "Ambar", apellido = "Uno", DiagnosticoIngreso = "Prematurez extrema de 28 semanas.", PesoNacimiento = 980, PesoIngresoNEO = 940, Estado = new ESTADO { nombre = "Sin abrazar" }, IdMadre = 1, FechaNacimiento = new DateTime(2026, 11, 12) },
+            new() { ID = 2, nombre = "Olivia", apellido = "Dos", DiagnosticoIngreso = "Prematurez 33 semanas", PesoNacimiento = 1620, Estado = new ESTADO { nombre = "Sin abrazar" }, IdMadre = 2, FechaNacimiento = new DateTime(2026, 9, 23) },
+            new() { ID = 3, nombre = "Thiago", apellido = "Dos", PesoNacimiento = 1490, Estado = new ESTADO { nombre = "Asignado" }, IdMadre = 2, FechaNacimiento = new DateTime(2026, 9, 23) },
+            new() { ID = 4, nombre = "Joaquien", apellido = "Kilos", PesoNacimiento = 1.85m, Estado = new ESTADO { nombre = "Sin abrazar" }, IdMadre = 4, FechaNacimiento = new DateTime(2026, 11, 29) },
+        });
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Asistente:Enabled"] = "true", ["Asistente:ApiKey"] = "sk-test", ["Asistente:MaxPreguntasDia"] = "0",
+        }).Build();
+        return new NegAsistente(config, Mock.Of<INegUsuarios>(), Mock.Of<INegDashboard>(), bebes.Object, Mock.Of<INegInsumos>(),
+            Mock.Of<INegAsistencia>(), Mock.Of<INegVoluntaria>(), Mock.Of<INegAsignacion>(), Mock.Of<INegVisitas>(), Mock.Of<INegMadres>(),
+            Mock.Of<INegSalas>(), Mock.Of<INegTareas>(), Mock.Of<INegProveedores>(), Mock.Of<INegGenericos>(), Mock.Of<INegRegistroActividad>(),
+            Mock.Of<INegNotificaciones>(), TestDb.Crear(), new FabricaHttp(h));
+    }
+
+    [Theory]
+    [InlineData("lista de internados", "{\"filtro_estado\":\"Internado\"}", 4)]
+    [InlineData("lista de internados", "{\"filtro_estado\":\"activos\"}", 4)]
+    [InlineData("bebes libres", "{\"filtro_estado\":\"disponible\"}", 3)]
+    [InlineData("bebes asignados", "{\"filtro_estado\":\"Asignado\"}", 1)]
+    [InlineData("bebes con prematurez extrema", "{\"diagnostico\":\"prematuro\"}", 1)]
+    [InlineData("cuantos prematuros hay", "{\"diagnostico\":\"prematuro\"}", 2)]
+    [InlineData("que bebes son gemelos", "{\"diagnostico\":\"gemelos\"}", 2)]
+    [InlineData("hay mellizos", "{\"texto\":\"mellizos\"}", 2)]
+    [InlineData("menos de 1500 al nacer", "{\"peso_nacimiento_menor_a\":1500}", 2)]
+    public async Task ListarBebes_TraeLosQueCorresponden(string pregunta, string args, int total)
+    {
+        var openAi = new OpenAiFalso(() => Llama("listar_bebes", args), () => Texto("Listo."));
+        await Preguntar(ConBebes(openAi), pregunta);
+        var enviado = System.Text.RegularExpressions.Regex.Unescape(openAi.Cuerpos[1]);
+        Assert.Contains($"\"total\":{total},", enviado);
+        if (total == 4)
+        {
+            Assert.Contains("\"menosPesoAlNacer\":{\"idBebe\":1,", enviado);
+            Assert.Contains("\"masPesoAlNacer\":{\"idBebe\":4,", enviado);
+        }
+    }
+
+    [Theory]
+    [InlineData("quien abrazo menos en toda la historia", "ranking_abrazos_voluntarias")]
+    [InlineData("ranking historico de abrazos, las 5 primeras", "ranking_abrazos_voluntarias")]
+    [InlineData("que bebe tiene mas abrazos", "ranking_bebes_abrazos")]
+    [InlineData("quien recibio menos abrazos", "ranking_bebes_abrazos")]
+    [InlineData("a quien abrazaron mas", "ranking_bebes_abrazos")]
+    public void ElRankingEsDeQuienSePregunta(string pregunta, string esperado)
+    {
+        Assert.Equal(esperado, NegAsistente.RankingQueCorresponde("ranking_bebes_abrazos", pregunta));
+        Assert.Equal("ranking_asistencias", NegAsistente.RankingQueCorresponde("ranking_asistencias", pregunta));
+    }
+
+    [Theory]
+    [InlineData("resumen de todo el año", "{\"periodo\":\"este_anio\"}")]
+    [InlineData("resumen de todo", "{\"periodo\":\"todo\"}")]
+    [InlineData("todo el año pasado", "{\"periodo\":\"todo\"}")]
+    public void TodoElAnio_NoSumaElAnterior(string pregunta, string esperado) =>
+        Assert.Equal(esperado, NegAsistente.TodoElAnio("{\"periodo\":\"todo\"}", pregunta));
+
+    [Theory]
+    [InlineData("todo_el_anio", 2026, 1, 1, 29)]
+    [InlineData("todo_el_año", 2026, 1, 1, 29)]
+    [InlineData("todo_2026", 2026, 1, 1, 29)]
+    [InlineData("todo_2025", 2025, 1, 1, 31)]
+    [InlineData("todo_el_mes", 2026, 12, 1, 29)]
+    public void PeriodosConTodo(string periodo, int anio, int mes, int dia, int ultimoDia)
+    {
+        Assert.True(NegAsistente.TryPeriodoExtendido(periodo, new DateTime(2026, 12, 29), out var r));
+        Assert.Equal(new DateTime(anio, mes, dia), r.Inicio);
+        Assert.Equal(new DateTime(anio, 12, ultimoDia), r.Fin);
+    }
+
+    [Theory]
+    [InlineData("que mes tuvo mas abrazos este año", "totales_por_mes")]
+    [InlineData("en que mes vinieron mas voluntarias", "totales_por_mes")]
+    [InlineData("cuantos bebes nacieron en octubre", "totalNacidos")]
+    [InlineData("cuantas altas hubo este año", "totalEgresados")]
+    [InlineData("como doy de alta a un bebe", "explicá las dos")]
+    [InlineData("que hago si una voluntaria se olvida de marcar la salida", "guia_operativa con el tema")]
+    [InlineData("que tengo que comprar", "insumos_bajo_stock")]
+    [InlineData("cuanto sale el pañal", "no guarda precios")]
+    [InlineData("a que bebe le toca que lo abracen primero", "bebes_dias_sin_abrazo")]
+    [InlineData("cuando abrazo por ultima vez Adriana Paz", "ultimoAbrazoReal")]
+    [InlineData("cuando fue el primer abrazo de Elena Vargas", "primerAbrazoReal")]
+    [InlineData("que voluntarias van los martes", "día HABITUAL")]
+    [InlineData("que le pasa a Ambar", "diagnosticoIngreso")]
+    [InlineData("que tiene Santino", "diagnosticoIngreso")]
+    [InlineData("bebes con prematurez extrema", "prematurez extrema'")]
+    public async Task NotasDeLaTerceraTanda(string pregunta, string nota)
+    {
+        var openAi = new OpenAiFalso(() => Texto("Listo."));
+        await Preguntar(Crear(openAi), pregunta);
+        Assert.Contains(nota, System.Text.RegularExpressions.Regex.Unescape(openAi.Cuerpos[0]));
+    }
+
+    [Fact]
+    public async Task QueHagoSi_NoTraeLasPrioridadesDelDia()
+    {
+        var openAi = new OpenAiFalso(() => Texto("Listo."));
+        await Preguntar(Crear(openAi), "que hago si una voluntaria se olvida de marcar la salida");
+        Assert.DoesNotContain("Pide prioridades", System.Text.RegularExpressions.Regex.Unescape(openAi.Cuerpos[0]));
+    }
+
+    [Fact]
+    public async Task NoNiegaElDiagnosticoQueEstaMostrando()
+    {
+        var openAi = new OpenAiFalso(() => Llama("listar_bebes", "{}"), () => Texto(
+            "El sistema no guarda información sobre diagnósticos médicos ni pronósticos. Sin embargo, hay 1 bebé con prematurez extrema: Ambar Uno."));
+        var r = await Preguntar(ConBebes(openAi), "bebes con prematurez extrema");
+        Assert.Equal("Hay 1 bebé con prematurez extrema: [Ambar Uno](bebe:1).", r.Respuesta.Trim());
+
+        const string soloEso = "El sistema no guarda información sobre diagnósticos de egreso. Si necesitás otra cosa, avisame.";
+        r = await Preguntar(ConBebes(new OpenAiFalso(() => Llama("listar_bebes", "{}"), () => Texto(soloEso))), "diagnosticos de egreso");
+        Assert.Contains("no guarda", r.Respuesta);
+
+        const string muertes = "El sistema no guarda información sobre fallecimientos ni diagnósticos. Hay 4 bebés internados en este momento.";
+        r = await Preguntar(ConBebes(new OpenAiFalso(() => Llama("listar_bebes", "{}"), () => Texto(muertes))), "cuantos bebes fallecieron");
+        Assert.Contains("no guarda información sobre fallecimientos", r.Respuesta);
+    }
 }

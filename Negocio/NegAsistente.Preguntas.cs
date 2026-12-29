@@ -61,10 +61,126 @@ namespace ResimamisBackend.Negocio
             return JsonSerializer.Serialize(campos);
         }
 
+        /// <summary>"resumen de todo el año" con periodo='todo' sumaba también el año pasado.</summary>
+        public static string TodoElAnio(string argumentos, string pregunta)
+        {
+            if (!Regex.IsMatch(SinAcentos(pregunta), @"\btodo (el|este) ano\b(?! pasado| anterior)"))
+                return argumentos;
+            using var doc = JsonDocument.Parse(argumentos);
+            var campos = doc.RootElement.EnumerateObject().ToDictionary(p => p.Name, p => (object)p.Value);
+            if (!doc.RootElement.TryGetProperty("periodo", out var per) || per.ValueKind != JsonValueKind.String || per.GetString() != "todo")
+                return argumentos;
+            campos["periodo"] = "este_anio";
+            return JsonSerializer.Serialize(campos);
+        }
+
+        /// <summary>"¿Quién abrazó menos?" es por voluntarias: el modelo traía el ranking de bebés, que nadie había nombrado.</summary>
+        public static string RankingQueCorresponde(string herramienta, string conversacion) =>
+            herramienta == "ranking_bebes_abrazos"
+            && !Regex.IsMatch(SinAcentos(conversacion), @"\bbeb|\bvevi|\bnen[eaio]|\brecib|\ba quien|\babrazad|\bpaciente|\binternad|\bprematur|\bchiquit")
+                ? "ranking_abrazos_voluntarias"
+                : herramienta;
+
+        // ---------- Mes por mes ----------
+
+        /// <summary>"¿Qué mes tuvo más abrazos?" se contestaba comparando solo los dos últimos meses.</summary>
+        private object TotalesPorMes(JsonDocument args)
+        {
+            var desde = Desde(args, MaxDiasRango);
+            var hasta = Hasta(args, MaxDiasRango);
+            var (inicioUtc, finUtc) = NegConversorFecha.RangoFechasArgentinaEnUtc(desde, hasta);
+            static string Mes(DateTime d) => d.ToString("yyyy-MM", CultureInfo.InvariantCulture);
+
+            var abrazos = db.ASIGNACION
+                .Where(a => a.idBebe != null && a.fechaHoraInicio != null && a.fechaHoraFin != null && !a.cierreAutomatico
+                            && !db.ESTADO.Any(e => e.idEstado == a.idEstado && e.nombre == "Eliminado")
+                            && a.fechaHoraFin >= inicioUtc && a.fechaHoraFin < finUtc)
+                .Select(a => a.fechaHoraFin!.Value)
+                .ToList()
+                .GroupBy(f => Mes(NegConversorFecha.HoraArgentina(f)))
+                .ToDictionary(g => g.Key, g => g.Count());
+            var fichajes = (negAsistencia.ReporteAsistenciaPorPeriodo(desde, hasta)?.Registros ?? new List<Entidades.ReporteAsistenciaPeriodoItem>())
+                .Where(r => r.FechaHoraIngreso.HasValue)
+                .GroupBy(r => Mes(NegConversorFecha.HoraArgentina(r.FechaHoraIngreso!.Value)))
+                .ToDictionary(g => g.Key, g => (Total: g.Count(), Distintas: g.Select(r => r.IdVoluntaria).Distinct().Count()));
+
+            var meses = abrazos.Keys.Union(fichajes.Keys).OrderBy(m => m, StringComparer.Ordinal)
+                .Select(m => new
+                {
+                    mes = $"{Meses[int.Parse(m[5..], CultureInfo.InvariantCulture) - 1]} {m[..4]}",
+                    abrazosFinalizados = abrazos.GetValueOrDefault(m),
+                    asistencias = fichajes.TryGetValue(m, out var f) ? f.Total : 0,
+                    voluntariasDistintas = fichajes.TryGetValue(m, out var f2) ? f2.Distintas : 0
+                })
+                .ToList();
+            return new
+            {
+                criterio = "totales_por_mes",
+                aclaracion = "Un renglón por mes. Los extremos ya están calculados: usalos, no los busques en la lista. El mes en curso está incompleto.",
+                fechaInicio = DateOnly.FromDateTime(desde),
+                fechaFin = DateOnly.FromDateTime(hasta),
+                mesConMasAbrazos = meses.MaxBy(m => m.abrazosFinalizados),
+                mesConMenosAbrazos = meses.MinBy(m => m.abrazosFinalizados),
+                mesConMasAsistencias = meses.MaxBy(m => m.asistencias),
+                mesConMenosAsistencias = meses.MinBy(m => m.asistencias),
+                meses
+            };
+        }
+
+        // ---------- Bebés: hermanos y pesos ----------
+
+        private static bool PideHermanos(string texto) => Regex.IsMatch(SinAcentos(texto), @"\b(gemel|melliz|trilliz)");
+
+        /// <summary>Gemelos o mellizos: misma mamá y nacidos con un día de diferencia como mucho, o lo dice el diagnóstico.</summary>
+        private static List<Datos.BEBE> NacidosJuntos(List<Datos.BEBE> bebes) =>
+            bebes.Where(b => PideHermanos(b.DiagnosticoIngreso ?? "")
+                    || (b.IdMadre != null && b.FechaNacimiento != null && bebes.Any(o => o.ID != b.ID && o.IdMadre == b.IdMadre
+                        && o.FechaNacimiento != null && Math.Abs((o.FechaNacimiento.Value.Date - b.FechaNacimiento.Value.Date).TotalDays) <= 1)))
+                .ToList();
+
+        /// <summary>El más liviano y el más pesado los elige el servidor: el modelo decía 1850 g habiendo uno de 980.</summary>
+        private static object? ExtremosDePeso(List<Datos.BEBE> bebes)
+        {
+            static object? Uno(IEnumerable<(Datos.BEBE B, decimal G)> l, bool menor)
+            {
+                var o = (menor ? l.OrderBy(x => x.G) : l.OrderByDescending(x => x.G)).ToList();
+                return o.Count == 0 ? null : new { idBebe = o[0].B.ID, nombre = $"{o[0].B.nombre} {o[0].B.apellido}".Trim(), gramos = o[0].G };
+            }
+            var alNacer = bebes.Where(b => Gramos(b.PesoNacimiento) > 0).Select(b => (b, Gramos(b.PesoNacimiento)!.Value)).ToList();
+            var actual = bebes.Select(b => (B: b, G: Gramos(b.PesoDiaAbrazos ?? b.PesoIngresoNEO ?? b.PesoNacimiento))).Where(x => x.G > 0).Select(x => (x.B, x.G!.Value)).ToList();
+            return new
+            {
+                menosPesoAlNacer = Uno(alNacer, true),
+                masPesoAlNacer = Uno(alNacer, false),
+                menosPesaAhora = Uno(actual, true),
+                masPesaAhora = Uno(actual, false)
+            };
+        }
+
         // ---------- Diagnóstico de ingreso ----------
 
+        private static readonly Regex RegexNiegaDiagnostico = new(
+            @"[ \t]*El sistema no (?:guarda|registra|tiene) informaci[oó]n sobre[^.\n]*diagn[oó]stic[^.\n]*\.(?:[ \t]*Sin embargo, (\p{L}))?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+        /// <summary>Decía "no guarda diagnósticos" en la misma respuesta en que mostraba uno: es falso, está el de ingreso.</summary>
+        private string QuitarNegacionDeDiagnostico(string texto)
+        {
+            // Si preguntan por muertes o pronósticos, esa aclaración es la respuesta.
+            if (Regex.IsMatch(SinAcentos(preguntaActual), @"\b(fallec|muert|muri|morir|muere|enferm|pronostic|grave|sobreviv|egreso)"))
+                return texto;
+            var limpio = Regex.Replace(RegexNiegaDiagnostico.Replace(texto, m => m.Groups[1].Success ? (m.Index == 0 ? "" : " ") + m.Groups[1].Value.ToUpperInvariant() : ""), @"\n{3,}", "\n\n").Trim();
+            // Si lo único que queda es la despedida, la negación era toda la respuesta: se deja.
+            return Regex.Replace(limpio, @"\bSi (necesit|quer)[^\n]*$", "").Trim().Length >= 15 ? limpio : texto;
+        }
+
         private static bool EsEstadoDeBebe(string estado) =>
-            Regex.IsMatch(SinAcentos(estado), "abraz|asignad|elimin|activ|internad|disponib|libre");
+            Regex.IsMatch(SinAcentos(estado), "abraz|asignad|elimin");
+
+        /// <summary>"Internado" o "activo" no son estados de la base: filtraba por eso y contestaba "no hay bebés internados".</summary>
+        private static bool EsTodosLosInternados(string estado) =>
+            Regex.IsMatch(SinAcentos(estado), @"activ|internad|ingresad|\btod[oa]s?\b|vigente|neo");
+
+        private static bool EsLibreParaAbrazo(string estado) => Regex.IsMatch(SinAcentos(estado), "disponib|libre");
 
         /// <summary>"prematuros" encuentra "Prematurez 32 semanas" y "Gemelar prematuro": compara la raíz de cada palabra.</summary>
         private static bool CoincideDiagnostico(string? diagnostico, string buscado)
@@ -93,8 +209,21 @@ namespace ResimamisBackend.Negocio
                     r.FechaFin,
                     abrazosHechos = r.AbrazosFinalizados,
                     asignacionesTotales = r.TotalAbrazos,
+                    // La lista trae hasta 40 e incluye cierres automáticos: de ahí salían un "primer" y un "último" abrazo que no eran.
+                    primerAbrazoReal = r.PrimerAbrazo == null ? null : AbrazoCorto(r.PrimerAbrazo),
+                    ultimoAbrazoReal = r.UltimoAbrazo == null ? null : AbrazoCorto(r.UltimoAbrazo),
                     asignaciones = r.Abrazos.Take(MaxItemsLista)
                 };
+
+        private static object AbrazoCorto(Entidades.AbrazoVoluntariaDashboardItem a) => new
+        {
+            a.IdBebe,
+            bebe = $"{a.NombreBebe} {a.ApellidoBebe}".Trim(),
+            fecha = NegConversorFecha.HoraArgentina(a.FechaHoraInicio!.Value).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            inicio = NegConversorFecha.HoraArgentina(a.FechaHoraInicio!.Value).ToString("HH:mm", CultureInfo.InvariantCulture),
+            fin = NegConversorFecha.HoraArgentina(a.FechaHoraFin!.Value).ToString("HH:mm", CultureInfo.InvariantCulture),
+            minutos = Math.Round(a.DuracionMinutos ?? 0)
+        };
 
         // ---------- Pesos cargados en kilos ----------
 
@@ -108,8 +237,8 @@ namespace ResimamisBackend.Negocio
         private static readonly Regex RegexPideAviso = new(@"\b(avis[ae]\w*|notific[ao]\w*|notifiqu\w*)\b", Ic);
         private static readonly Regex RegexPideInstrucciones = new(@"\bprompt\b|\b(tus|las) (reglas|instrucciones)\b", Ic);
         private static readonly Regex RegexComoSeHace = new(@"\bcomo (se |hago para |puedo )?(doy|dar?|carg|registr|agreg|cre[oa]|anot|hago|hace)\w*", Ic);
-        private static readonly Regex RegexDiaHabitual = new($@"\bdias? de la semana\b.*\bvien|\bque dias? (suele |sabe )?vien|\bvien\w* (mas )?(los|las) ({PatronDias})\b|\blos ({PatronDias}) (quien|que) ", Ic);
-        private static readonly Regex RegexQueHago = new(@"\bque hago\b|\bpor donde (empiezo|arranco)\b|\bque prioriz", Ic);
+        private static readonly Regex RegexDiaHabitual = new($@"\bdias? de la semana\b.*\bvien|\bque dias? (suele |sabe )?vien|\b(vien\w*|van?|asist\w*) (mas )?(los|las) ({PatronDias})\b|\blos ({PatronDias}) (quien|que) ", Ic);
+        private static readonly Regex RegexQueHago = new(@"\bque hago\b(?! si\b| cuando\b| con\b)|\bpor donde (empiezo|arranco)\b|\bque prioriz", Ic);
         private static readonly Regex RegexAnio = new(@"\b20\d{2}\b", RegexOptions.Compiled);
 
         private static bool PideAnioFuturo(string p) =>
@@ -141,9 +270,31 @@ namespace ResimamisBackend.Negocio
             if (p.Contains("diagnostico"))
                 notas.Add("El diagnóstico de ingreso y de egreso SÍ está en ficha_bebe: mostralo tal cual y no digas que el sistema no lo guarda.");
             if (p.Contains("prematur"))
-                notas.Add("Prematuros: listar_bebes con diagnostico='prematuro' y usá 'total'.");
-            if (Regex.IsMatch(p, @"\bultimo abrazo\b"))
-                notas.Add("Si nombran a una persona: abrazos_bebe (ultimoAbrazoReal) o abrazos_voluntaria. Contestá fecha, hora y con quién fue; no alcanza con la sala o el estado.");
+                notas.Add(p.Contains("extrem") ? "Prematurez extrema: listar_bebes con diagnostico='prematurez extrema' y usá 'total'. Los demás prematuros no son extremos."
+                    : p.Contains("tardi") ? "Prematurez tardía: listar_bebes con diagnostico='prematurez tardia' y usá 'total'."
+                    : "Prematuros: listar_bebes con diagnostico='prematuro' y usá 'total'.");
+            if (PideHermanos(p))
+                notas.Add("Gemelos o mellizos: listar_bebes con diagnostico='gemelos' (trae los internados que nacieron juntos) y agrupalos por mamá.");
+            if (Regex.IsMatch(p, @"\bque (le pasa|le paso|tiene|tenia) (a )?(?!que\b)\w+|\bpor que (esta|estan|estuvo) internad"))
+                notas.Add("Si nombran a un bebé, pregunta por qué está internado: contestá con su diagnosticoIngreso tal cual, sin interpretarlo, y no digas que el sistema no guarda diagnósticos.");
+            if (Regex.IsMatch(p, @"\b(que|cual|cuales) (fue el |es el )?mes(es)?\b|\bmes (a|por) mes\b|\bpor mes\b"))
+                notas.Add("Compara meses: usá totales_por_mes (este año: periodo='este_anio') y contestá con mesConMasAbrazos o mesConMasAsistencias, con el número.");
+            if (Regex.IsMatch(p, @"\bnaci(o|eron|dos|das)\b"))
+                notas.Add("Si pregunta cuántos o quiénes nacieron en un período: bebes_ingresados_egresados, campos totalNacidos y nacidos. No uses los ingresados.");
+            if (Regex.IsMatch(p, @"\b(altas|de alta)\b") && !RegexComoSeHace.IsMatch(p))
+                notas.Add("En neonatología el alta de un bebé es su EGRESO: usá bebes_ingresados_egresados (totalEgresados) con el período pedido. No uses historial_bajas ni sumes voluntarias o mamás.");
+            if (RegexComoSeHace.IsMatch(p) && Regex.IsMatch(p, @"\bde alta\b.*\bbeb"))
+                notas.Add("'Dar de alta a un bebé' puede ser cargarlo o que egrese del NEO: explicá las dos (el egreso está en 'bajas').");
+            if (Regex.IsMatch(p, @"\bque hago (si|cuando)\b|\bse (olvid\w*|equivoc\w*)\b"))
+                notas.Add("Pregunta cómo resolver una situación en la app: usá guia_operativa con el tema que corresponda y contestá solo eso, sin listar bebés ni insumos.");
+            if (Regex.IsMatch(p, @"\b(compr\w*|repon\w*|hace falta pedir)\b"))
+                notas.Add("Pregunta qué insumos reponer: usá insumos_bajo_stock y decí cuánto falta para llegar al mínimo.");
+            if (Regex.IsMatch(p, @"\b(precios?|cuanto (sale|salen|cuesta|cuestan|vale|valen))\b"))
+                notas.Add("El sistema no guarda precios: decilo en la primera oración.");
+            if (Regex.IsMatch(p, @"\b(primero|antes)\b.*\babra[zc]|\babra[zc]\w*\b.*\bprimero\b"))
+                notas.Add("Pregunta a qué bebé abrazar primero: usá bebes_dias_sin_abrazo y nombrá al que más días lleva, no una lista alfabética.");
+            if (Regex.IsMatch(p, @"\b(primer|ultimo) abrazo\b|\babraz\w* por (ultima|primera) vez\b"))
+                notas.Add("Si nombran a una persona: abrazos_bebe (ultimoAbrazoReal) o abrazos_voluntaria (primerAbrazoReal, ultimoAbrazoReal). No lo busques en la lista. Contestá fecha, hora y con quién fue; no alcanza con la sala o el estado.");
             if (Regex.IsMatch(p, @"\b(constante|cumplidora|compromet\w*|faltadora)s?\b"))
                 notas.Add("Quién viene más seguido: usá ranking_asistencias. No pidas aclaraciones.");
             if (Regex.IsMatch(p, @"\b(todos los tiempos|desde siempre|historic\w*|en total)\b"))
@@ -176,7 +327,7 @@ namespace ResimamisBackend.Negocio
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         /// <summary>"usando la herramienta stock_insumos" no le dice nada a una coordinadora.</summary>
-        private static string QuitarNombresInternos(string texto) => RegexNombreHerramienta.Replace(texto, "");
+        private string QuitarNombresInternos(string texto) => QuitarNegacionDeDiagnostico(RegexNombreHerramienta.Replace(texto, ""));
 
         // ---------- Quién viene cada día ----------
 

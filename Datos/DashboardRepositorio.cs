@@ -359,7 +359,10 @@ namespace ResimamisBackend.Datos
             // Los totales cuentan TODO el período; la lista de detalle sigue limitada a los 50 más recientes
             // (antes el total salía de la lista y nunca pasaba de 50).
             var totalAbrazos = q.Count();
-            var totalFinalizados = q.Count(a => a.fechaHoraInicio != null && a.fechaHoraFin != null && !a.cierreAutomatico);
+            var hechos = q.Where(a => a.fechaHoraInicio != null && a.fechaHoraFin != null && !a.cierreAutomatico);
+            var totalFinalizados = hechos.Count();
+            var primero = hechos.OrderBy(a => a.fechaHoraInicio).FirstOrDefault();
+            var ultimo = hechos.OrderByDescending(a => a.fechaHoraInicio).FirstOrDefault();
 
             var asignaciones = q
                 .OrderByDescending(a => a.fechaHoraAsignacion)
@@ -367,7 +370,7 @@ namespace ResimamisBackend.Datos
                 .Take(50)
                 .ToList();
 
-            var abrazos = asignaciones.Select(a =>
+            static AbrazoVoluntariaDashboardItem Item(ASIGNACION a)
             {
                 double? minutos = null;
                 if (a.fechaHoraInicio.HasValue && a.fechaHoraFin.HasValue && !a.cierreAutomatico)
@@ -387,7 +390,7 @@ namespace ResimamisBackend.Datos
                     Comentario = a.comentario,
                     CierreAutomatico = a.cierreAutomatico
                 };
-            }).ToList();
+            }
 
             return new AbrazosVoluntariaDashboardRespuesta
             {
@@ -400,7 +403,9 @@ namespace ResimamisBackend.Datos
                     : null,
                 TotalAbrazos = totalAbrazos,
                 AbrazosFinalizados = totalFinalizados,
-                Abrazos = abrazos
+                Abrazos = asignaciones.Select(Item).ToList(),
+                PrimerAbrazo = primero == null ? null : Item(primero),
+                UltimoAbrazo = ultimo == null ? null : Item(ultimo)
             };
         }
 

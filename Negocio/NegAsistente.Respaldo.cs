@@ -365,6 +365,11 @@ namespace ResimamisBackend.Negocio
                 .Select(b => new { idBebe = b.ID, nombre = ((b.nombre ?? "") + " " + (b.apellido ?? "")).Trim(), fechaEgreso = b.FechaSalida, sala = b.Sala != null ? b.Sala.Nombre : null })
                 .OrderBy(b => b.fechaEgreso)
                 .ToList();
+            var nacidos = db.BEBE
+                .Where(b => b.FechaNacimiento >= d && b.FechaNacimiento < h && (b.FechaSalida != null || b.Estado == null || b.Estado.nombre != "Eliminado"))
+                .Select(b => new { idBebe = b.ID, nombre = ((b.nombre ?? "") + " " + (b.apellido ?? "")).Trim(), fechaNacimiento = b.FechaNacimiento })
+                .OrderBy(b => b.fechaNacimiento)
+                .ToList();
             return new
             {
                 criterio = "bebes_ingresados_egresados",
@@ -374,6 +379,8 @@ namespace ResimamisBackend.Negocio
                 ingresados = ingresados.Take(MaxItemsLista),
                 totalEgresados = egresados.Count,
                 egresados = egresados.Take(MaxItemsLista),
+                totalNacidos = nacidos.Count,
+                nacidos = nacidos.Take(MaxItemsLista),
                 aclaracion = "Usá EXACTAMENTE estos nombres e ids. Nunca inventes nombres."
             };
         }

@@ -479,7 +479,7 @@ namespace ResimamisBackend.Negocio
                                 {
                                     Role = "system",
                                     Content = $"Tu respuesta dice '{string.Join("', '", sensibles)}', pero ningún dato de Resimamis lo respalda: el sistema NO registra fallecimientos, " +
-                                              "enfermedades ni pronósticos (el único dato médico es el diagnóstico de ingreso/egreso de la ficha del bebé), y una baja no indica el motivo. No aceptes lo que afirma la pregunta si los datos no lo dicen. " +
+                                              "enfermedades ni pronósticos (el único dato médico es el diagnóstico de ingreso/egreso de la ficha del bebé: mostralo tal cual y NO escribas que el sistema no guarda diagnósticos), y una baja no indica el motivo. No aceptes lo que afirma la pregunta si los datos no lo dicen. " +
                                               "Reescribí la respuesta: aclará que el sistema no guarda ese dato y mostrá solo lo que sí devolvieron las herramientas " +
                                               "(por ejemplo, las bajas con su fecha y quién la registró). Si la pregunta traía un número distinto al real, corregilo."
                                 });
@@ -867,9 +867,10 @@ namespace ResimamisBackend.Negocio
             Tool("asistencias_hoy", "Lista de fichajes de asistencia de HOY: quién ingresó/salió. No son abrazos."),
             Tool("visitas_hoy", "Visitas familiares de HOY (calendario Argentina): total, bebés visitados y detalle (visitante, familiar, bebé, hora). Usá esta para 'visitas de hoy'."),
             Tool("asignaciones_hoy", "Lista de asignaciones/abrazos del día HOY (bebe, voluntaria, estado, sala). Para detalle del día, no uses solo el contador de coordinacion_hoy."),
+            ToolPeriodo("totales_por_mes", "Abrazos y asistencias MES POR MES, con el mes que más y el que menos tuvo. Para '¿qué mes hubo más abrazos?', '¿en qué mes vinieron más voluntarias?'. Sin período: todo el historial."),
             ToolPeriodo("resumen_periodo", "KPIs del período: asignaciones, abrazos finalizados, visitas, promedios."),
             ToolPeriodo("tareas_periodo", "TAREAS asignadas a voluntarias (trabajos sin bebé, menú Tareas) en un período: cuántas, cuáles, quién, terminadas/en curso/pendientes. Para '¿cuántas tareas hay hoy?' usá periodo='hoy'. Es parte de Resimamis."),
-            ToolPeriodo("bebes_ingresados_egresados", "Bebés que INGRESARON al NEO y que EGRESARON en un período, con nombre, fecha y sala. Para '¿cuántos bebés ingresaron/egresaron este mes y cómo se llaman?'."),
+            ToolPeriodo("bebes_ingresados_egresados", "Bebés que INGRESARON al NEO, que EGRESARON (alta) y que NACIERON en un período, con nombre, fecha y sala. Para '¿cuántos bebés ingresaron/egresaron este mes y cómo se llaman?'."),
             ToolPeriodo("asignaciones_por_dia", "ASIGNACIONES creadas por día en un rango (NO son abrazos finalizados: para 'cuántos abrazos hubo' usá resumen_periodo). NO detalle de hoy: para lista de hoy usá asignaciones_hoy)."),
             ToolPeriodo("visitas_periodo", "Estadísticas de visitas en un rango (NO para solo hoy: para hoy usá visitas_hoy). Total, por día, por familiar y por bebé (porBebe, de mayor a menor)."),
             ToolPeriodoOpcional("evolucion_peso", "Evolución de peso ingreso vs egreso (gramos): promedio, mínima y máxima ganancia."),
@@ -1049,7 +1050,7 @@ namespace ResimamisBackend.Negocio
                 Function = new OpenAiFunction
                 {
                     Name = "listar_bebes",
-                    Description = "Lista bebés ACTIVOS (sin egreso). Filtros opcionales por estado (Sin abrazar, Asignado, Abrazado), sala o texto.",
+                    Description = "Lista bebés ACTIVOS (sin egreso). Sin filtros trae TODOS los internados. Filtros opcionales por estado del día (Sin abrazar, Asignado, Abrazado), sala, texto o diagnóstico ('gemelos' trae los que nacieron juntos).",
                     Parameters = new
                     {
                         type = "object",
@@ -1376,6 +1377,7 @@ namespace ResimamisBackend.Negocio
                     "asistencias_hoy" => Json(ResumirAsistenciasHoy()),
                     "visitas_hoy" => Json(ResumirVisitasHoy()),
                     "asignaciones_hoy" => Json(ResumirAsignacionesHoy()),
+                    "totales_por_mes" => Json(TotalesPorMes(args)),
                     "resumen_periodo" => Json(negDashboard.ObtenerResumen(Desde(args), Hasta(args))),
                     "bebes_ingresados_egresados" => Json(BebesIngresadosEgresados(Desde(args), Hasta(args))),
                     "tareas_periodo" => Json(TareasPeriodo(Desde(args), Hasta(args))),
@@ -1633,6 +1635,7 @@ namespace ResimamisBackend.Negocio
                     : (int?)null,
                 pesoActualGramos = Gramos(b.PesoDiaAbrazos ?? b.PesoIngresoNEO ?? b.PesoNacimiento),
                 pesoNacimientoGramos = Gramos(b.PesoNacimiento),
+                pesoIngresoNeoGramos = Gramos(b.PesoIngresoNEO),
                 fechaIngresoNeo = b.FechaIngresoNEO,
                 diagnosticoIngreso = b.DiagnosticoIngreso,
                 tieneMadreCargada = b.IdMadre != null,
@@ -1732,11 +1735,17 @@ namespace ResimamisBackend.Negocio
             var sala = (LeerString(args, "filtro_sala") ?? LeerString(args, "filtroSala") ?? "").Trim();
             var texto = (LeerString(args, "texto") ?? "").Trim();
             var diagnostico = (LeerString(args, "diagnostico") ?? "").Trim();
+            if (EsLibreParaAbrazo(estado))
+                estado = "Sin abrazar";
+            else if (!EsEstadoDeBebe(estado) && EsTodosLosInternados(estado))
+                estado = "";
             // "prematuros" llegaba como estado o como nombre: daba lista vacía y contestaba "no hay".
             if (estado.Length > 0 && !EsEstadoDeBebe(estado))
                 (diagnostico, estado) = (diagnostico.Length > 0 ? diagnostico : estado, "");
-            if (SinAcentos(texto).Contains("prematur"))
+            if (SinAcentos(texto).Contains("prematur") || PideHermanos(texto))
                 (diagnostico, texto) = (texto, "");
+            if (SinAcentos(diagnostico).Contains("prematur") && SinAcentos(preguntaActual).Contains("extrem"))
+                diagnostico = "prematurez extrema";
 
             IEnumerable<BEBE> q = negBebes.listarBebes() ?? new List<BEBE>();
             if (!string.IsNullOrWhiteSpace(estado))
@@ -1770,11 +1779,13 @@ namespace ResimamisBackend.Negocio
             {
                 q = q.Where(b => CoincidePersona(b.nombre, b.apellido, texto));
             }
-            if (diagnostico.Length > 0)
+            if (PideHermanos(diagnostico))
+                q = NacidosJuntos(q.ToList());
+            else if (diagnostico.Length > 0)
                 q = q.Where(b => CoincideDiagnostico(b.DiagnosticoIngreso, diagnostico)).ToList();
             var pesoMax = LeerInt(args, "peso_nacimiento_menor_a");
             if (pesoMax is > 0)
-                q = q.Where(b => b.PesoNacimiento.HasValue && b.PesoNacimiento.Value < pesoMax.Value);
+                q = q.Where(b => Gramos(b.PesoNacimiento) < pesoMax.Value);
 
             var filtrados = q.ToList();
             var items = filtrados
@@ -1787,12 +1798,13 @@ namespace ResimamisBackend.Negocio
             return new
             {
                 criterio = "bebes_activos",
-                aclaracion = "Bebés internados hoy (sin fecha de salida y no eliminados). 'total' es la cantidad real; la lista muestra hasta 40.",
+                aclaracion = "Bebés internados hoy (sin fecha de salida y no eliminados). 'total' es la cantidad real; la lista muestra hasta 40. Para el más liviano o el más pesado usá extremosDePeso.",
                 filtroEstado = string.IsNullOrWhiteSpace(estado) ? null : estado,
                 filtroDiagnostico = diagnostico.Length > 0 ? diagnostico : null,
                 filtroSala = string.IsNullOrWhiteSpace(sala) ? null : sala,
                 total = filtrados.Count,
                 mostrados = items.Count,
+                extremosDePeso = ExtremosDePeso(filtrados),
                 bebes = items
             };
         }
@@ -2454,6 +2466,8 @@ namespace ResimamisBackend.Negocio
                 ["asistencias"] = new
                 {
                     queEs = "Fichaje de ingreso y salida de la voluntaria al hospital. No es un abrazo.",
+                    comoSeMarca = "La voluntaria marca la entrada y la salida desde la tarjeta de Inicio o desde Tareas.",
+                    olvidoLaSalida = "Si se acuerda el mismo día, la marca ella desde Inicio o Tareas. Si pasó el día, la asistencia queda 'Sin salida registrada': cuenta como asistencia pero no suma horas, y no le impide volver a fichar otro día. No hay pantalla para cargarla después.",
                     hoy = "asistencias_hoy lista quién fichó hoy. ranking_asistencias ordena por cantidad de fichajes."
                 },
                 ["visitas"] = new

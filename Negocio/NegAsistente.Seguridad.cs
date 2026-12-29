@@ -26,7 +26,8 @@ namespace ResimamisBackend.Negocio
             try
             {
                 argumentos = CorregirAnioInventado(NormalizarArgumentos(argumentosCrudos), textoConversacion, HoyArgentina().ToDateTime(TimeOnly.MinValue));
-                argumentos = RankingHistorico(nombre, argumentos, preguntaActual);
+                argumentos = TodoElAnio(RankingHistorico(nombre, argumentos, preguntaActual), preguntaActual);
+                nombre = RankingQueCorresponde(nombre, textoConversacion);
             }
             catch (JsonException)
             {
@@ -124,9 +125,21 @@ namespace ResimamisBackend.Negocio
             rango = default;
             hoy = hoy.Date;
             t = t.Replace('ñ', 'n');
+            // "todo_el_anio" no se entendía, el modelo probaba con "todo" y sumaba también el año pasado.
+            t = Regex.Replace(t, @"^tod[oa]_(?=(el|la|este|esta)_(ano|anio|mes|semana)$|20\d\d$)", "");
             t = Regex.Replace(t, "^(la|el|en|este|esta)_", "");
             switch (t)
             {
+                case "ano":
+                case "anio":
+                    rango = (new DateTime(hoy.Year, 1, 1), hoy);
+                    return true;
+                case "mes":
+                    rango = (new DateTime(hoy.Year, hoy.Month, 1), hoy);
+                    return true;
+                case "semana":
+                    rango = (InicioSemanaLunes(hoy), hoy);
+                    return true;
                 case "ultima_semana":
                     rango = (hoy.AddDays(-6), hoy);
                     return true;
@@ -160,6 +173,13 @@ namespace ResimamisBackend.Negocio
                 case "todo_el_tiempo":
                     rango = (hoy.AddDays(-MaxDiasRango), hoy);
                     return true;
+            }
+
+            if (t.Length == 4 && int.TryParse(t, NumberStyles.None, CultureInfo.InvariantCulture, out var soloAnio) && soloAnio is > 2000 and < 2100)
+            {
+                var finAnio = new DateTime(soloAnio, 12, 31);
+                rango = (new DateTime(soloAnio, 1, 1), soloAnio == hoy.Year ? hoy : finAnio);
+                return true;
             }
 
             var n = RegexUltimosN.Match(t);
