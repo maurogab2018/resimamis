@@ -1332,7 +1332,7 @@ namespace ResimamisBackend.Negocio
                 type = "object",
                 properties = new
                 {
-                    fecha_desde = new { type = "string", description = "Inicio yyyy-MM-dd o 'hoy'/'ayer' (Argentina). Si falta, últimos 30 días (rankings: 365)." },
+                    fecha_desde = new { type = "string", description = "Inicio yyyy-MM-dd o 'hoy'/'ayer' (Argentina). Si falta, últimos 30 días (rankings: todo el historial)." },
                     fecha_hasta = new { type = "string", description = "Fin yyyy-MM-dd o 'hoy'/'ayer' (Argentina)." },
                     periodo = new { type = "string", description = "Alias: hoy, ayer, esta_semana, semana_pasada, este_mes, mes_pasado, ultimos_7, ultimos_30, este_anio, anio_pasado, ultimos_365, ultimos_N_dias (ej. ultimos_60_dias), quincena, trimestre, semestre, todo, un año (2026) o un mes (2026-10)." },
                     top = new { type = "integer", description = "Solo ranking: cantidad de voluntarias (default 10)." },
@@ -1384,9 +1384,9 @@ namespace ResimamisBackend.Negocio
                     "asignaciones_por_dia" => Json(AsignacionesPorDia(Desde(args), Hasta(args))),
                     "visitas_periodo" => Json(ResumirVisitasPeriodo(Desde(args), Hasta(args))),
                     "evolucion_peso" => Json(ResumirPeso(negDashboard.ObtenerEvolucionPesoBebes(DesdeOpcional(args), HastaOpcional(args)))),
-                    "ranking_abrazos_voluntarias" => Json(ResumirRankingAbrazos(Desde(args, 364), Hasta(args, 364), Top(args), PideMenos(args))),
-                    "ranking_voluntarias" => Json(ResumirRankingAbrazos(Desde(args, 364), Hasta(args, 364), Top(args))),
-                    "ranking_asistencias" => Json(ResumirRankingAsistencias(Desde(args, 364), Hasta(args, 364), Top(args))),
+                    "ranking_abrazos_voluntarias" => Json(ResumirRankingAbrazos(Desde(args, MaxDiasRango), Hasta(args, MaxDiasRango), Top(args), PideMenos(args))),
+                    "ranking_voluntarias" => Json(ResumirRankingAbrazos(Desde(args, MaxDiasRango), Hasta(args, MaxDiasRango), Top(args))),
+                    "ranking_asistencias" => Json(ResumirRankingAsistencias(Desde(args, MaxDiasRango), Hasta(args, MaxDiasRango), Top(args))),
                     "duracion_abrazos" => (LeerInt(args, "id_bebe") ?? 0) > 0
                         ? Json(AbrazosBebe(args))
                         : Json(DuracionAbrazos(args)),
@@ -2932,7 +2932,7 @@ namespace ResimamisBackend.Negocio
             if (ranking.Ranking.Count == 0)
             {
                 var hoy = NegConversorFecha.FechaCalendarioArgentina(DateTime.UtcNow).ToDateTime(TimeOnly.MinValue);
-                var amplioDesde = hoy.AddDays(-364);
+                var amplioDesde = hoy.AddDays(-MaxDiasRango);
                 if (desde.Date > amplioDesde.Date || hasta.Date < hoy.Date)
                 {
                     ranking = negDashboard.ObtenerRankingVoluntariasAbrazos(amplioDesde, hoy, pedir);

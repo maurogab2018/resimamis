@@ -298,7 +298,7 @@ namespace ResimamisBackend.Negocio
             if (Regex.IsMatch(p, @"\b(constante|cumplidora|compromet\w*|faltadora)s?\b"))
                 notas.Add("Quién viene más seguido: usá ranking_asistencias. No pidas aclaraciones.");
             if (Regex.IsMatch(p, @"\b(todos los tiempos|desde siempre|historic\w*|en total)\b"))
-                notas.Add("Pide el total histórico: si usás un ranking, mandá periodo='todo' (sin eso solo cuenta un año) y aclará desde qué fecha se cuenta (fechaInicio).");
+                notas.Add("Pide el total histórico: si usás un ranking, mandá periodo='todo' y aclará desde qué fecha se cuenta (fechaInicio).");
             if (PideAnioFuturo(p))
                 notas.Add("Pregunta por un año que todavía no llegó: decilo en una oración, sin mostrar otros datos.");
 

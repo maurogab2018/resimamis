@@ -897,4 +897,13 @@ public class NegAsistenteRobustezTests
         r = await Preguntar(ConBebes(new OpenAiFalso(() => Llama("listar_bebes", "{}"), () => Texto(muertes))), "cuantos bebes fallecieron");
         Assert.Contains("no guarda información sobre fallecimientos", r.Respuesta);
     }
+
+    [Fact]
+    public async Task DiagnosticoQueTrajoLaHerramienta_NoSeTomaPorInventado()
+    {
+        var openAi = new OpenAiFalso(() => Llama("listar_bebes", "{}"), () => Texto("El diagnóstico de ingreso de Ambar es prematurez extrema de 28 semanas."));
+        var r = await Preguntar(ConBebes(openAi), "que diagnostico tiene Ambar");
+        Assert.Equal(2, openAi.Llamadas);
+        Assert.DoesNotContain("fallecimientos", r.Respuesta);
+    }
 }

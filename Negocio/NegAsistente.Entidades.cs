@@ -338,10 +338,11 @@ namespace ResimamisBackend.Negocio
         /// </summary>
         private List<string> AfirmacionesSinRespaldo(string respuesta)
         {
-            var fuente = evidenciaHerramientas.ToString();
+            // Sin acentos: "diagnóstico" no coincidía con el campo diagnosticoIngreso y se tomaba por inventado.
+            var fuente = SinAcentos(evidenciaHerramientas.ToString());
             return RegexAfirmacionSensible.Matches(respuesta)
                 .Select(m => m.Value)
-                .Where(p => !fuente.Contains(p[..Math.Min(p.Length, 6)], StringComparison.OrdinalIgnoreCase))
+                .Where(p => !fuente.Contains(SinAcentos(p[..Math.Min(p.Length, 6)]), StringComparison.Ordinal))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
         }

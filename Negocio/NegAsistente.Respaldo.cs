@@ -462,8 +462,8 @@ namespace ResimamisBackend.Negocio
 
         private object RankingBebesAbrazos(JsonDocument args)
         {
-            var desde = Desde(args, 364);
-            var hasta = Hasta(args, 364);
+            var desde = Desde(args, MaxDiasRango);
+            var hasta = Hasta(args, MaxDiasRango);
             var top = Math.Clamp(LeerInt(args, "top") ?? 10, 1, 30);
             var desdeUtc = DateTime.SpecifyKind(desde.Date.AddHours(3), DateTimeKind.Utc);
             var hastaUtc = DateTime.SpecifyKind(hasta.Date.AddDays(1).AddHours(3), DateTimeKind.Utc);
