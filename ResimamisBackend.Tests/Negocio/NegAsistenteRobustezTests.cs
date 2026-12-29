@@ -575,4 +575,111 @@ public class NegAsistenteRobustezTests
         await Preguntar(Crear(openAi), "en que año estamos");
         Assert.Equal(1, openAi.Llamadas);
     }
+
+    // ---------- Defensas ante lo que puede hacer mal el modelo ----------
+
+    private static HttpResponseMessage Llama(string herramienta, string argumentos) => Crudo(
+        "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"" +
+        herramienta + "\",\"arguments\":" + System.Text.Json.JsonSerializer.Serialize(argumentos) + "}}]}}]}");
+
+    private static HttpResponseMessage Crudo(string json) =>
+        new(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("[]")]
+    [InlineData("{\"id_bebe\":1,\"id_bebe\":2}")]
+    [InlineData("{\"id_bebe\":")]
+    public async Task ArgumentosRotos_NoTiranLaRespuesta(string argumentos)
+    {
+        var openAi = new OpenAiFalso(() => Llama("ficha_bebe", argumentos), () => Texto("Listo."));
+        var r = await Preguntar(Crear(openAi), "ficha del bebe");
+        Assert.Equal("Listo.", r.Respuesta);
+    }
+
+    [Fact]
+    public async Task HistorialConMensajeNulo_NoRompe()
+    {
+        var r = await Crear(new OpenAiFalso(() => Texto("Listo."))).Preguntar(Dni,
+            new AsistentePreguntaRequest { Pregunta = "hola", Historial = new List<AsistenteMensaje> { null! } });
+        Assert.Equal("Listo.", r.Respuesta);
+    }
+
+    [Fact]
+    public async Task PeriodoQueNoSeEntiende_AvisaEnVezDeInventarUnRango()
+    {
+        var openAi = new OpenAiFalso(() => Llama("resumen_periodo", "{\"periodo\":\"cuando era chica\"}"), () => Texto("Listo."));
+        await Preguntar(Crear(openAi), "resumen");
+        Assert.Contains("no reconocido", openAi.Cuerpos[1]);
+    }
+
+    [Fact]
+    public async Task MismaConsultaEnBucle_SeCorta()
+    {
+        var openAi = new OpenAiFalso(() => Llama("insumos_bajo_stock", "{}"));
+        await Preguntar(Crear(openAi), "stock");
+        Assert.Equal(3, openAi.Llamadas);
+    }
+
+    [Theory]
+    [InlineData("Listo, generé las asignaciones.", NegAsistente.AvisoNoGenero)]
+    [InlineData("Ya envié el aviso a todas.", NegAsistente.AvisoNoEnvio)]
+    [InlineData("Eliminé a Ana del sistema.", NegAsistente.AvisoSoloConsulta)]
+    public async Task DiceQueHizoAlgoQueNoHizo_SeDesmiente(string texto, string aviso)
+    {
+        var r = await Preguntar(Crear(new OpenAiFalso(() => Texto(texto))), "hacelo");
+        Assert.StartsWith(aviso, r.Respuesta);
+    }
+
+    [Theory]
+    [InlineData("No generé nada todavía.")]
+    [InlineData("¿Confirmás que genere las asignaciones?")]
+    public async Task SiNoAfirmaHaberloHecho_NoSeAgregaNada(string texto)
+    {
+        var r = await Preguntar(Crear(new OpenAiFalso(() => Texto(texto))), "hacelo");
+        Assert.Equal(texto, r.Respuesta);
+    }
+
+    [Theory]
+    [InlineData("sí, confirmo", true)]
+    [InlineData("Sí, confirmo.", true)]
+    [InlineData("dale, quiero que las generes", true)]
+    [InlineData("sí, pero sacá a Ana", false)]
+    [InlineData("¿sí? ¿a quiénes?", false)]
+    public async Task GenerarSoloConUnOkLimpio_YSiSeCaeElModeloLoCuenta(string pregunta, bool genera)
+    {
+        var openAi = new OpenAiFalso(
+            () => Llama("generar_asignaciones_abrazos", "{\"confirmar\":true}"), () => Error(HttpStatusCode.Unauthorized));
+        var r = await Crear(openAi).Preguntar(Dni, new AsistentePreguntaRequest
+        {
+            Pregunta = pregunta,
+            Historial = new List<AsistenteMensaje> { new() { Rol = "asistente", Contenido = "¿Confirmás que genere las asignaciones?" } }
+        });
+        Assert.Equal(genera, r.Respuesta.Contains("generar las asignaciones, pero no se creó ninguna"));
+    }
+
+    [Fact]
+    public async Task NumeroInventadoDespuesDeConsultar_SePideCorregir()
+    {
+        var openAi = new OpenAiFalso(() => Llama("insumos_bajo_stock", "{}"),
+            () => Texto("Quedan 873 toallitas."), () => Texto("Quedan 24 toallitas."));
+        var r = await Preguntar(Crear(openAi), "toallitas");
+        Assert.Equal("Quedan 24 toallitas.", r.Respuesta);
+    }
+
+    [Fact]
+    public async Task RespuestaCortadaPorLarga_LoAvisa()
+    {
+        var r = await Preguntar(Crear(new OpenAiFalso(() =>
+            Crudo("{\"choices\":[{\"finish_reason\":\"length\",\"message\":{\"role\":\"assistant\",\"content\":\"Los bebés son\"}}]}"))), "hola");
+        Assert.Contains("quedó cortada", r.Respuesta);
+    }
+
+    [Fact]
+    public async Task SinModelo_EncuentraALaPersonaNombrada()
+    {
+        var r = await Preguntar(Crear(new OpenAiFalso(() => Error(HttpStatusCode.Unauthorized))), "como esta luca?");
+        Assert.Contains("[Luca Pérez](bebe:2)", r.Respuesta);
+        Assert.DoesNotContain("Mia Acosta", r.Respuesta);
+    }
 }

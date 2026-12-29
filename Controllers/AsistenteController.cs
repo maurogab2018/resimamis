@@ -78,7 +78,8 @@ namespace ResimamisBackend.Controllers
             }
             catch (Exception ex)
             {
-                return ApiResults.InternalServerError(ex.Message);
+                Console.WriteLine($"[asistente] error inesperado: {ex}");
+                return ApiResults.InternalServerError();
             }
         }
 
@@ -101,7 +102,8 @@ namespace ResimamisBackend.Controllers
             }
             catch (Exception ex)
             {
-                return ApiResults.InternalServerError(ex.Message);
+                Console.WriteLine($"[asistente] error inesperado: {ex}");
+                return ApiResults.InternalServerError();
             }
         }
 
@@ -123,7 +125,8 @@ namespace ResimamisBackend.Controllers
             }
             catch (Exception ex)
             {
-                return ApiResults.InternalServerError(ex.Message);
+                Console.WriteLine($"[asistente] error inesperado: {ex}");
+                return ApiResults.InternalServerError();
             }
         }
 
@@ -158,7 +161,8 @@ namespace ResimamisBackend.Controllers
             }
             catch (Exception ex)
             {
-                return ApiResults.InternalServerError(ex.Message);
+                Console.WriteLine($"[asistente] error inesperado: {ex}");
+                return ApiResults.InternalServerError();
             }
         }
     }

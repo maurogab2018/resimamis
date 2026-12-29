@@ -32,7 +32,8 @@ namespace ResimamisBackend.Negocio
             string texto;
             try
             {
-                texto = AjustarPorIntencion(pregunta, ArmarTextoRespaldo(pregunta));
+                // Lo que ya se hizo se cuenta sí o sí: si no, la coordinadora lo pide de nuevo.
+                texto = escrituraHecha ?? AjustarPorIntencion(pregunta, ArmarTextoRespaldo(pregunta));
             }
             catch (Exception ex)
             {
@@ -117,10 +118,13 @@ namespace ResimamisBackend.Negocio
             if (temaVoluntarias) Sumar(BloqueVoluntarias);
             if (temaVisitas) Sumar(BloqueVisitas);
             if (temaMamas) Sumar(BloqueMamas);
-            if (temaAbrazos || bloques.Count == 0) Sumar(BloqueDiaDeHoy);
+            var antesDePersonas = bloques.Count;
+            Sumar(() => BloquePersonas(t));
+            var temaPersona = bloques.Count > antesDePersonas;
+            if ((temaAbrazos && !temaPersona) || bloques.Count == 0) Sumar(BloqueDiaDeHoy);
 
             var sb = new StringBuilder();
-            var reconocido = temaInsumos || temaBebes || temaVoluntarias || temaVisitas || temaAbrazos || temaMamas;
+            var reconocido = temaInsumos || temaBebes || temaVoluntarias || temaVisitas || temaAbrazos || temaMamas || temaPersona;
             if (!reconocido)
                 sb.Append("Soy el asistente de Resimamis y respondo sobre el programa de abrazos: bebés, voluntarias, " +
                           "abrazos, asistencias, visitas, mamás e insumos. Te dejo cómo viene el día:\n\n");

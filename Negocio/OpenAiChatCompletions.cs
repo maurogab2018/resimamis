@@ -182,6 +182,8 @@ internal sealed class OpenAiUsage
 internal sealed class OpenAiChoice
 {
     public OpenAiMessage Message { get; set; } = new();
+    /// <summary>"length" = se cortó por MaxTokens.</summary>
+    public string? FinishReason { get; set; }
 }
 
 internal sealed class OpenAiToolCall

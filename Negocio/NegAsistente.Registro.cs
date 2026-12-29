@@ -46,8 +46,10 @@ namespace ResimamisBackend.Negocio
 
         private static string Recortar(string? texto, int max)
         {
-            texto ??= "";
-            return texto.Length > max ? texto[..max] : texto;
+            texto = (texto ?? "").Replace("\0", "");
+            if (texto.Length <= max) return texto;
+            // Sin partir un emoji al medio: Postgres rechaza la mitad suelta.
+            return char.IsHighSurrogate(texto[max - 1]) ? texto[..(max - 1)] : texto[..max];
         }
 
         private int? GuardarRegistro(int dni, string pregunta, AsistentePreguntaRespuesta respuesta, int duracionMs)

@@ -409,7 +409,8 @@ namespace ResimamisBackend.Negocio
             foreach (var (crudo, valor) in dudosos)
             {
                 var esCuenta = respaldados.Any(a => respaldados.Any(b =>
-                    Math.Abs(a - b - valor) < 0.6m || Math.Abs(a + b - valor) < 0.6m));
+                    Math.Abs(a - b - valor) < 0.6m || Math.Abs(a + b - valor) < 0.6m
+                    || (b != 0 && (Math.Abs(a / b * 100 - valor) < 0.6m || (a > b && Math.Abs(a / b - valor) < 0.06m)))));
                 if (!esCuenta) faltan.Add(crudo);
             }
             return faltan.Distinct().ToList();

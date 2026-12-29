@@ -47,6 +47,8 @@ namespace ResimamisBackend.Negocio
         {
             PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
             DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
+            // Tildes tal cual: escapadas (\u00F3) gastaban tokens y no coincidían al verificar la respuesta.
+            Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
             Converters = { new FechaHoraArgentinaConverter() }
         };
 
@@ -120,6 +122,11 @@ namespace ResimamisBackend.Negocio
             @"\b(no|todav[ií]a no|esper[aá]|cancel\w*|nada)\b",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
+        // "sí, pero sacá a Ana" o "¿sí? ¿a quiénes?" no es un OK: se genera todo o se vuelve a preguntar.
+        private static readonly System.Text.RegularExpressions.Regex RegexCondiciona = new(
+            @"[?¿]|\b(pero|salvo|excepto|menos|sin|antes|primero|s[oó]lo|solamente|cu[aá]nt[oa]s?|cu[aá]l(es)?|qui[eé]n(es)?|qué)\b",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
         /// <summary>
         /// Control del lado del servidor para la única escritura del asistente: solo se genera si el
         /// mensaje anterior del asistente pidió confirmación y la coordinadora respondió que sí en
@@ -131,7 +138,8 @@ namespace ResimamisBackend.Negocio
             var ultimoAsistente = historial?
                 .LastOrDefault(m => m.Rol is "asistente" or "assistant")?.Contenido ?? "";
             var pidioConfirmacion = ultimoAsistente.Contains("confirm", StringComparison.OrdinalIgnoreCase);
-            return pidioConfirmacion && RegexAfirmativo.IsMatch(pregunta) && !RegexNegativo.IsMatch(pregunta);
+            return pidioConfirmacion && RegexAfirmativo.IsMatch(pregunta) && !RegexNegativo.IsMatch(pregunta)
+                && !RegexCondiciona.IsMatch(pregunta);
         }
 
         public NegAsistente(
@@ -187,7 +195,7 @@ namespace ResimamisBackend.Negocio
                 Proveedor = "OpenAI",
                 Modelo = model,
                 QuePuedeConsultar = EjemplosPregunta,
-                PreguntasHoy = dniSolicitante.HasValue ? UsoDeHoy(dniSolicitante.Value)?.preguntas ?? 0 : 0,
+                PreguntasHoy = dniSolicitante.HasValue ? PreguntasDeHoy(dniSolicitante.Value) : 0,
                 LimiteDiario = LimiteDiario(),
             };
         }
@@ -198,6 +206,20 @@ namespace ResimamisBackend.Negocio
         private int LimiteDiario() => Math.Max(0, ParametroEntero("Asistente.MaxPreguntasDia", configuration.GetValue("Asistente:MaxPreguntasDia", 150)));
 
         private static DateOnly HoyArgentina() => NegConversorFecha.FechaCalendarioArgentina(DateTime.UtcNow);
+
+        /// <summary>El contador es informativo: si la base falla, el chat no se bloquea.</summary>
+        private int PreguntasDeHoy(int dni)
+        {
+            try
+            {
+                return UsoDeHoy(dni)?.preguntas ?? 0;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[asistente] no se pudo leer el uso de hoy: {ex.Message}");
+                return 0;
+            }
+        }
 
         private ASISTENTEUSO? UsoDeHoy(int dni)
         {
@@ -271,12 +293,14 @@ namespace ResimamisBackend.Negocio
             negUsuarios.ValidarCoordinadora(dniSolicitante);
             dniSolicitanteActual = dniSolicitante;
 
-            var pregunta = request?.Pregunta?.Trim() ?? "";
+            // Postgres no acepta el carácter nulo y un mensaje null en el historial rompía la pregunta.
+            var pregunta = request?.Pregunta?.Replace("\0", "").Trim() ?? "";
+            var historial = request?.Historial?.Where(m => m != null).ToList();
             if (string.IsNullOrWhiteSpace(pregunta))
                 throw new ApplicationException("Debe enviar una pregunta.");
             if (pregunta.Length > MaxPregunta)
                 throw new ApplicationException($"La pregunta no puede superar {MaxPregunta} caracteres.");
-            var esConfirmacion = EsConfirmacionDeGenerar(pregunta, request?.Historial);
+            var esConfirmacion = EsConfirmacionDeGenerar(pregunta, historial);
             var accionConfirmada = request?.AccionConfirmada?.Trim();
             // Generar acepta un "sí" escrito (como siempre); el aviso push solo con el botón Confirmar,
             // que manda la acción exacta que había quedado pendiente.
@@ -285,6 +309,8 @@ namespace ResimamisBackend.Negocio
             asignacionesGeneradasEnEstaPregunta = false;
             pushEnviadoEnEstaPregunta = false;
             accionPendiente = null;
+            escrituraHecha = null;
+            consultasHechas.Clear();
             personasVistas.Clear();
 
             var (enabled, model, apiKey) = LeerConfig();
@@ -333,7 +359,7 @@ namespace ResimamisBackend.Negocio
                 {
                     new() { Role = "system", Content = prompt }
                 };
-                AgregarHistorial(mensajes, request?.Historial);
+                AgregarHistorial(mensajes, historial);
                 mensajes.Add(new OpenAiMessage { Role = "user", Content = pregunta });
                 var nota = NotaDeIntencion(pregunta);
                 if (nota != null)
@@ -343,6 +369,7 @@ namespace ResimamisBackend.Negocio
                 evidenciaHerramientas.Clear();
                 var corrigioPremisa = false;
                 var corrigioLinks = false;
+                var corrigioNumeros = false;
                 foreach (var m in mensajes)
                     evidencia.AppendLine(m.Content);
 
@@ -366,7 +393,7 @@ namespace ResimamisBackend.Negocio
                     toolChoice = null;
 
                     var mensaje = completion.Choices[0].Message;
-                    var toolCalls = mensaje.ToolCalls;
+                    var toolCalls = mensaje.ToolCalls?.Where(c => c != null).ToList();
                     if (toolCalls == null || toolCalls.Count == 0)
                     {
                         var texto = mensaje.Content?.Trim();
@@ -416,6 +443,26 @@ namespace ResimamisBackend.Negocio
                             }
                         }
 
+                        // Consultó, pero la respuesta trae números que ninguna herramienta devolvió: se corrige una vez.
+                        if (!insistio && !corrigioNumeros && usadas.Count > 0)
+                        {
+                            var sinRespaldo = NumerosSinRespaldo(texto);
+                            if (sinRespaldo.Count > 0)
+                            {
+                                corrigioNumeros = true;
+                                insistioActual = true;
+                                Console.WriteLine($"[asistente] números que no devolvió ninguna herramienta ({string.Join(", ", sinRespaldo)}): pido revisar.");
+                                mensajes.Add(new OpenAiMessage { Role = "assistant", Content = texto });
+                                mensajes.Add(new OpenAiMessage
+                                {
+                                    Role = "system",
+                                    Content = $"Revisá estos números de tu respuesta: {string.Join(", ", sinRespaldo)}. No aparecen en lo que devolvieron las herramientas. " +
+                                              "Si son una cuenta correcta hecha con esos datos, repetí la misma respuesta sin comentar esta revisión. Si no, corregilos con el dato real (consultá otra herramienta si hace falta) o sacalos."
+                                });
+                                continue;
+                            }
+                        }
+
                         // Afirmó muertes/enfermedades que ningún dato respalda (suele venir de la pregunta): se corrige una vez.
                         if (!corrigioPremisa)
                         {
@@ -459,7 +506,7 @@ namespace ResimamisBackend.Negocio
                                 continue;
                             }
                         }
-                        return ArmarRespuesta(QuitarLinksInvalidos(AjustarPorIntencion(pregunta, ConAclaracionSiHaceFalta(texto))), usadas, preguntasHoy);
+                        return ArmarRespuesta(Pulir(pregunta, texto, completion), usadas, preguntasHoy);
                     }
 
                     mensajes.Add(new OpenAiMessage
@@ -469,17 +516,17 @@ namespace ResimamisBackend.Negocio
                         ToolCalls = toolCalls
                     });
 
+                    var todasRepetidas = true;
                     foreach (var call in toolCalls)
                     {
                         var nombre = call.Function?.Name ?? "";
                         usadas.Add(nombre);
-                        // Nombre → id del lado del servidor (gana el nombre si el id no es de esa persona).
-                        var (argumentos, errorPersona) = ResolverPersonaEnArgumentos(nombre, call.Function?.Arguments);
-                        var resultado = errorPersona ?? EjecutarHerramienta(nombre, argumentos);
+                        var (resultado, repetida) = EjecutarLlamada(nombre, call.Function?.Arguments);
+                        todasRepetidas &= repetida;
                         AnotarPersonas(resultado);
                         evidencia.AppendLine(resultado);
                         evidenciaHerramientas.AppendLine(resultado);
-                        Console.WriteLine($"[tool] {nombre} {argumentos ?? call.Function?.Arguments} → {(resultado.Length > 160 ? resultado[..160] + "…" : resultado)}");
+                        Console.WriteLine($"[tool] {nombre} {call.Function?.Arguments} → {(resultado.Length > 160 ? resultado[..160] + "…" : resultado)}");
                         mensajes.Add(new OpenAiMessage
                         {
                             Role = "tool",
@@ -487,6 +534,9 @@ namespace ResimamisBackend.Negocio
                             Content = resultado
                         });
                     }
+                    // Pide otra vez lo que ya tiene: está en un bucle, se cierra con los datos que hay.
+                    if (todasRepetidas)
+                        break;
                 }
 
                 var cierre = await openAi.CompletarAsync(
@@ -503,7 +553,7 @@ namespace ResimamisBackend.Negocio
                 var textoCierre = cierre.Choices[0].Message.Content?.Trim();
                 if (string.IsNullOrWhiteSpace(textoCierre))
                     return RespuestaDeRespaldo(pregunta, preguntasHoy, usadas);
-                return ArmarRespuesta(QuitarLinksInvalidos(AjustarPorIntencion(pregunta, ConAclaracionSiHaceFalta(textoCierre))), usadas, preguntasHoy);
+                return ArmarRespuesta(Pulir(pregunta, textoCierre, cierre), usadas, preguntasHoy);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -521,6 +571,14 @@ namespace ResimamisBackend.Negocio
                 tokensActual = tokensEntrada + tokensSalida;
                 SumarTokens(dniSolicitante, tokensEntrada, tokensSalida);
             }
+        }
+
+        private string Pulir(string pregunta, string texto, OpenAiChatResponse completion)
+        {
+            texto = QuitarLinksInvalidos(DesmentirAccionesNoHechas(AjustarPorIntencion(pregunta, ConAclaracionSiHaceFalta(texto))));
+            return completion.Choices[0].FinishReason == "length"
+                ? texto.TrimEnd() + "…\n\n(La respuesta quedó cortada por larga: pedime que siga o acotá la pregunta.)"
+                : texto;
         }
 
         private AsistentePreguntaRespuesta ArmarRespuesta(string texto, List<string> usadas, int preguntasHoy)
@@ -1272,7 +1330,7 @@ namespace ResimamisBackend.Negocio
                 {
                     fecha_desde = new { type = "string", description = "Inicio yyyy-MM-dd o 'hoy'/'ayer' (Argentina). Si falta, últimos 30 días (rankings: 365)." },
                     fecha_hasta = new { type = "string", description = "Fin yyyy-MM-dd o 'hoy'/'ayer' (Argentina)." },
-                    periodo = new { type = "string", description = "Alias: hoy, ayer, esta_semana, semana_pasada, este_mes, mes_pasado, ultimos_7, ultimos_30, este_anio, anio_pasado, ultimos_365, un año (2026) o un mes (2026-10)." },
+                    periodo = new { type = "string", description = "Alias: hoy, ayer, esta_semana, semana_pasada, este_mes, mes_pasado, ultimos_7, ultimos_30, este_anio, anio_pasado, ultimos_365, ultimos_N_dias (ej. ultimos_60_dias), quincena, trimestre, semestre, todo, un año (2026) o un mes (2026-10)." },
                     top = new { type = "integer", description = "Solo ranking: cantidad de voluntarias (default 10)." },
                     orden = new { type = "string", description = "Solo ranking: 'mas' (default, las que más) o 'menos' (las que menos abrazos/asistencias tienen)." }
                 }
@@ -1385,7 +1443,7 @@ namespace ResimamisBackend.Negocio
                 Console.WriteLine($"[asistente] herramienta {nombre} falló: {ex}");
                 return Json(new
                 {
-                    error = "No se pudo consultar ese dato: " + ex.Message,
+                    error = "No se pudo consultar ese dato.",
                     queHacer = "Probá otra herramienta relacionada. Si no hay forma, decile a la coordinadora qué dato no pudiste obtener; no inventes ni muestres datos de otra persona."
                 });
             }
@@ -2495,6 +2553,10 @@ namespace ResimamisBackend.Negocio
 
             asignacionesGeneradasEnEstaPregunta = true;
             var creadas = negAsignacion.generarAsiganaciones() ?? new List<RespuestaAsignaciones>();
+            escrituraHecha = creadas.Count == 0
+                ? "Intenté generar las asignaciones, pero no se creó ninguna (no había bebés disponibles o voluntarias libres)."
+                : $"**Se generaron {creadas.Count} asignaciones:**\n" + string.Join("\n", creadas.Take(MaxItemsLista).Select(a =>
+                    $"- [{a.nombreBebe}](bebe:{a.idBebe}) con [{a.nombreVoluntaria}](voluntaria:{a.idVoluntaria})"));
             return new
             {
                 generada = true,
@@ -2560,6 +2622,7 @@ namespace ResimamisBackend.Negocio
 
             pushEnviadoEnEstaPregunta = true;
             var resultado = negNotificaciones.EnviarPushAVoluntarias(conPush.Select(d => d.idVoluntaria), "Voluntarias Abrazadoras", mensaje);
+            escrituraHecha = $"**El aviso ya se envió** a {resultado.Count(r => r.enviados > 0)} de {conPush.Count} voluntarias: \"{mensaje}\"";
             return new
             {
                 enviado = true,
@@ -2949,17 +3012,23 @@ namespace ResimamisBackend.Negocio
 
             if (TryRangoNombrado(periodoRaw, hoy, out var porPeriodo))
                 return porPeriodo;
-            if (TryRangoNombrado(desdeRaw, hoy, out var porDesde) && string.IsNullOrWhiteSpace(hastaRaw))
+            var hayDesde = TryRangoNombrado(desdeRaw, hoy, out var porDesde);
+            if (hayDesde && string.IsNullOrWhiteSpace(hastaRaw))
                 return porDesde;
 
             if (string.IsNullOrWhiteSpace(desdeRaw) && string.IsNullOrWhiteSpace(hastaRaw))
+            {
+                // Antes un período que no se entendía devolvía los últimos 30 días como si fuera el pedido.
+                if (!string.IsNullOrWhiteSpace(periodoRaw))
+                    throw new ApplicationException($"Período no reconocido: '{periodoRaw}'. Usá fecha_desde y fecha_hasta (yyyy-MM-dd) o periodo: {PeriodosValidos}.");
                 return (hoy.AddDays(-diasDefault), hoy);
+            }
 
-            var inicio = string.IsNullOrWhiteSpace(desdeRaw)
-                ? hoy.AddDays(-diasDefault)
+            var inicio = string.IsNullOrWhiteSpace(desdeRaw) ? hoy.AddDays(-diasDefault)
+                : hayDesde ? porDesde.Inicio
                 : ParseFechaFlexible(desdeRaw, hoy);
-            var fin = string.IsNullOrWhiteSpace(hastaRaw)
-                ? hoy
+            var fin = string.IsNullOrWhiteSpace(hastaRaw) ? hoy
+                : TryRangoNombrado(hastaRaw, hoy, out var porHasta) ? porHasta.Fin
                 : ParseFechaFlexible(hastaRaw, hoy);
             if (fin < inicio)
                 (inicio, fin) = (fin, inicio);
@@ -3076,7 +3145,7 @@ namespace ResimamisBackend.Negocio
                         rango = (mes, finMes > hoyAr.Date ? hoyAr.Date : finMes);
                         return true;
                     }
-                    return false;
+                    return TryPeriodoExtendido(t, hoyAr, out rango);
             }
         }
 
