@@ -191,7 +191,7 @@ namespace ResimamisBackend.Negocio
                 q = q.Where(m => m.CantidadHijos >= minHijos);
 
             // cantidadHijos son los hijos declarados; bebesInternados son los que hoy están en neo.
-            var internadosPorMadre = db.BEBE.Where(b => b.FechaSalida == null && b.IdMadre != null)
+            var internadosPorMadre = db.BEBE.Where(b => b.FechaSalida == null && b.IdMadre != null && (b.Estado == null || b.Estado.nombre != "Eliminado"))
                 .GroupBy(b => b.IdMadre!.Value).Select(g => new { idMadre = g.Key, n = g.Count() }).ToList()
                 .ToDictionary(x => x.idMadre, x => x.n);
             int Internados(MADRE m) => internadosPorMadre.TryGetValue(m.IdMadre, out var n) ? n : 0;
@@ -274,7 +274,7 @@ namespace ResimamisBackend.Negocio
         private static bool PideDiasInternado(string pregunta)
         {
             var p = SinAcentos(pregunta).ToLowerInvariant();
-            return p.Contains("internad") && RegexMasDiasInternado.IsMatch(p) && !p.Contains("abraz");
+            return !p.Contains("abraz") && ((p.Contains("internad") && RegexMasDiasInternado.IsMatch(p)) || p.Contains("dias lleva ") || p.Contains("dias hace que esta "));
         }
 
         private static bool PideEscritura(string pregunta) => RegexEscritura.IsMatch(SinAcentos(pregunta));

@@ -682,4 +682,38 @@ public class NegAsistenteRobustezTests
         Assert.Contains("[Luca Pérez](bebe:2)", r.Respuesta);
         Assert.DoesNotContain("Mia Acosta", r.Respuesta);
     }
+
+    // ---------- Casos salidos de preguntas reales ----------
+
+    [Theory]
+    [InlineData("2023-11-12", "2023-11-12", "abrazos del 12/11", "2026-11-12", "2026-11-12")]   // año inventado
+    [InlineData("2023-12-30", "2023-12-30", "abrazos del 30/12", "2025-12-30", "2025-12-30")]   // todavía no pasó este año
+    [InlineData("2023-11-12", "2023-11-12", "abrazos del 12/11/2023", "2023-11-12", "2023-11-12")] // lo dijo ella
+    [InlineData("2020-01-01", "2026-12-28", "abrazos desde siempre", "2020-01-01", "2026-12-28")]  // rango largo
+    [InlineData("2025-02-01", "2025-02-28", "abrazos de febrero", "2025-02-01", "2025-02-28")]     // año pasado: se respeta
+    public void AnioInventadoPorElModelo_SeCorrige(string desde, string hasta, string pregunta, string desdeOk, string hastaOk)
+    {
+        var r = NegAsistente.CorregirAnioInventado($"{{\"fecha_desde\":\"{desde}\",\"fecha_hasta\":\"{hasta}\",\"top\":5}}", pregunta, new DateTime(2026, 12, 28));
+        Assert.Equal($"{{\"fecha_desde\":\"{desdeOk}\",\"fecha_hasta\":\"{hastaOk}\",\"top\":5}}", r);
+    }
+
+    [Theory]
+    [InlineData("genera las asignaciones de hoy", "Pide generar asignaciones")]
+    [InlineData("avisale a paula que venga", "NO depende de que esté libre")]
+    [InlineData("quienes vienen los lunes", "ultimos_90")]
+    [InlineData("como cargo un insumo", "guia_operativa y contestá")]
+    [InlineData("luca", "[Luca Pérez](bebe:2)")]
+    public async Task LaPreguntaLlevaLaNotaQueCorresponde(string pregunta, string nota)
+    {
+        var openAi = new OpenAiFalso(() => Texto("Listo."));
+        await Preguntar(Crear(openAi), pregunta);
+        Assert.Contains(nota, System.Text.RegularExpressions.Regex.Unescape(openAi.Cuerpos[0]));
+    }
+
+    [Fact]
+    public async Task NoMuestraNombresDeHerramientas()
+    {
+        var r = await Preguntar(Crear(new OpenAiFalso(() => Texto("Mirá el stock usando la herramienta stock_insumos."))), "como cargo un insumo");
+        Assert.Equal("Mirá el stock.", r.Respuesta);
+    }
 }

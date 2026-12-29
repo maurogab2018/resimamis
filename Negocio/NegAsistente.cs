@@ -361,9 +361,10 @@ namespace ResimamisBackend.Negocio
                 };
                 AgregarHistorial(mensajes, historial);
                 mensajes.Add(new OpenAiMessage { Role = "user", Content = pregunta });
-                var nota = NotaDeIntencion(pregunta);
-                if (nota != null)
-                    mensajes.Add(new OpenAiMessage { Role = "system", Content = nota });
+                textoConversacion = pregunta + "\n" + string.Join("\n", historial?.Select(m => m.Contenido) ?? Enumerable.Empty<string>());
+                foreach (var nota in new[] { NotaDeIntencion(pregunta), NotaDelSistema(pregunta) })
+                    if (nota != null)
+                        mensajes.Add(new OpenAiMessage { Role = "system", Content = nota });
                 // Lo que el modelo "sabe" en esta pregunta: contra esto se verifican los números de la respuesta.
                 evidencia.Clear();
                 evidenciaHerramientas.Clear();
@@ -575,7 +576,7 @@ namespace ResimamisBackend.Negocio
 
         private string Pulir(string pregunta, string texto, OpenAiChatResponse completion)
         {
-            texto = QuitarLinksInvalidos(DesmentirAccionesNoHechas(AjustarPorIntencion(pregunta, ConAclaracionSiHaceFalta(texto))));
+            texto = QuitarNombresInternos(QuitarLinksInvalidos(DesmentirAccionesNoHechas(AjustarPorIntencion(pregunta, ConAclaracionSiHaceFalta(texto)))));
             return completion.Choices[0].FinishReason == "length"
                 ? texto.TrimEnd() + "…\n\n(La respuesta quedó cortada por larga: pedime que siga o acotá la pregunta.)"
                 : texto;
@@ -652,7 +653,7 @@ namespace ResimamisBackend.Negocio
             var hoy = NegConversorFecha.FechaCalendarioArgentina(DateTime.UtcNow);
             return $"""
             Sos el asistente de Resimamis para coordinadoras de un programa de abrazos en neonatología.
-            Respondé siempre en español, claro y útil.
+            Respondé siempre en español rioplatense, claro y útil. Hablá de vos: "si necesitás", "podés", "tenés", "acá tenés", "avisame" (nunca "necesitas", "puedes", "aquí tienes", "házmelo saber").
 
             Reglas que no se rompen nunca:
             - SIEMPRE respondé algo útil y referido a Resimamis. Nunca contestes solo "no entiendo" ni "no puedo".
@@ -1384,7 +1385,7 @@ namespace ResimamisBackend.Negocio
                     "ranking_asistencias" => Json(ResumirRankingAsistencias(Desde(args, 364), Hasta(args, 364), Top(args))),
                     "duracion_abrazos" => (LeerInt(args, "id_bebe") ?? 0) > 0
                         ? Json(AbrazosBebe(args))
-                        : Json(negDashboard.ObtenerDuracionAbrazos(DesdeOpcional(args), HastaOpcional(args))),
+                        : Json(DuracionAbrazos(args)),
                     "bebes_rango_edades" => Json(negDashboard.ObtenerRangoEdadesBebes()),
                     "bebes_permanencia" => Json(PermanenciaOrdenada()),
                     "bebes_disponibles_abrazo" => Json(ResumirBebesDisponiblesAbrazo()),
@@ -1467,7 +1468,7 @@ namespace ResimamisBackend.Negocio
             var ultimo = reales.OrderByDescending(a => a.FechaHoraFin).FirstOrDefault();
             return new
             {
-                aclaracion = "Para '¿cuándo / quién fue el último abrazo?' usá ultimoAbrazoReal. Las asignaciones con CierreAutomatico=true NO son abrazos (el sistema las cerró porque nunca se dieron). Para '¿qué voluntaria lo abrazó más?' usá porVoluntaria.",
+                aclaracion = "Para '¿cuándo / quién fue el último abrazo?' usá ultimoAbrazoReal. Las asignaciones con CierreAutomatico=true NO son abrazos (el sistema las cerró porque nunca se dieron). Para '¿qué voluntaria lo abrazó más?' usá porVoluntaria; si hay empate en el primer lugar, nombralas a todas.",
                 ultimoAbrazoReal = ultimo == null ? null : new
                 {
                     fecha = DateOnly.FromDateTime(NegConversorFecha.HoraArgentina(ultimo.FechaHoraFin!.Value)),
@@ -1628,8 +1629,8 @@ namespace ResimamisBackend.Negocio
                 edadDias = b.FechaNacimiento.HasValue
                     ? Math.Max(0, HoyArgentina().DayNumber - DateOnly.FromDateTime(b.FechaNacimiento.Value.Date).DayNumber)
                     : (int?)null,
-                pesoActualGramos = b.PesoDiaAbrazos ?? b.PesoIngresoNEO ?? b.PesoNacimiento,
-                pesoNacimientoGramos = b.PesoNacimiento,
+                pesoActualGramos = Gramos(b.PesoDiaAbrazos ?? b.PesoIngresoNEO ?? b.PesoNacimiento),
+                pesoNacimientoGramos = Gramos(b.PesoNacimiento),
                 fechaIngresoNeo = b.FechaIngresoNEO,
                 fechaSalida = b.FechaSalida
             };
@@ -1664,14 +1665,14 @@ namespace ResimamisBackend.Negocio
                 fechaIngresoNeo = b.FechaIngresoNEO,
                 permanenciaDias,
                 fechaSalida = b.FechaSalida,
-                pesoNacimientoGramos = b.PesoNacimiento,
-                pesoIngresoNeoGramos = b.PesoIngresoNEO,
-                pesoDiaAbrazosGramos = b.PesoDiaAbrazos,
-                pesoAltaGramos = b.PesoAlta,
+                pesoNacimientoGramos = Gramos(b.PesoNacimiento),
+                pesoIngresoNeoGramos = Gramos(b.PesoIngresoNEO),
+                pesoDiaAbrazosGramos = Gramos(b.PesoDiaAbrazos),
+                pesoAltaGramos = Gramos(b.PesoAlta),
                 // "¿Cuánto engordó?" = peso actual menos el de ingreso (antes mezclaba promedios del programa).
-                pesoActualGramos = b.PesoAlta ?? b.PesoDiaAbrazos ?? b.PesoIngresoNEO,
-                gananciaDesdeIngresoNeoGramos = (b.PesoAlta ?? b.PesoDiaAbrazos) - b.PesoIngresoNEO,
-                gananciaDesdeNacimientoGramos = (b.PesoAlta ?? b.PesoDiaAbrazos ?? b.PesoIngresoNEO) - b.PesoNacimiento,
+                pesoActualGramos = Gramos(b.PesoAlta ?? b.PesoDiaAbrazos ?? b.PesoIngresoNEO),
+                gananciaDesdeIngresoNeoGramos = Gramos(b.PesoAlta ?? b.PesoDiaAbrazos) - Gramos(b.PesoIngresoNEO),
+                gananciaDesdeNacimientoGramos = Gramos(b.PesoAlta ?? b.PesoDiaAbrazos ?? b.PesoIngresoNEO) - Gramos(b.PesoNacimiento),
                 diagnosticoIngreso = b.DiagnosticoIngreso,
                 diagnosticoEgreso = b.DiagnosticoEgreso,
                 sala = b.Sala?.Nombre,
@@ -1958,6 +1959,17 @@ namespace ResimamisBackend.Negocio
             };
         }
 
+        /// <summary>Con las horas ya calculadas: "¿cuántas horas?" se contestaba en minutos.</summary>
+        private object DuracionAbrazos(JsonDocument args)
+        {
+            var d = negDashboard.ObtenerDuracionAbrazos(DesdeOpcional(args), HastaOpcional(args));
+            return new
+            {
+                d.FechaInicio, d.FechaFin, d.CantidadAbrazosFinalizados, d.PromedioMinutos, d.MinimoMinutos, d.MaximoMinutos, d.TotalMinutos,
+                totalHoras = Math.Round(d.TotalMinutos / 60, 1)
+            };
+        }
+
         private object AsistenciasPeriodo(JsonDocument args)
         {
             var desde = Desde(args);
@@ -1992,6 +2004,7 @@ namespace ResimamisBackend.Negocio
                 idVoluntariaFiltro = idVol,
                 totalFichajes = registros.Count,
                 porDiaDeLaSemana = registros.Where(r => r.FechaHoraIngreso.HasValue).GroupBy(r => (int)NegConversorFecha.HoraArgentina(r.FechaHoraIngreso!.Value).DayOfWeek).OrderBy(g => g.Key == 0 ? 7 : g.Key).Select(g => new { dia = DiasSemana[g.Key], fichajes = g.Count(), voluntariasDistintas = g.Select(r => r.IdVoluntaria).Distinct().Count() }).ToList(),
+                quienesPorDia = idVol is > 0 ? null : QuienesPorDia(registros),
                 totalHorasFichadas = Math.Round(registros.Sum(r => r.DuracionMinutos ?? 0) / 60.0, 1),
                 notaHoras = "totalHorasFichadas suma TODAS las asistencias del período con salida registrada (las que no tienen salida no suman).",
                 voluntariasDistintas = registros.Select(r => r.IdVoluntaria).Distinct().Count(),
@@ -2432,6 +2445,7 @@ namespace ResimamisBackend.Negocio
                 },
                 ["insumos"] = new
                 {
+                    comoCargar = "Menú Insumos → 'Registrar movimiento' (entrada o salida de stock) o 'Agregar insumo' para uno nuevo del catálogo.",
                     stock = "stock_insumos muestra actual/mínimo/máximo. insumos_bajo_stock solo los que están en o bajo el mínimo.",
                     movimientos = "movimientos_stock lista entradas y salidas del depósito en un período."
                 },

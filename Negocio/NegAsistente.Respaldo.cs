@@ -420,7 +420,7 @@ namespace ResimamisBackend.Negocio
         private object VoluntariasUltimaAsistencia()
         {
             var hoy = NegConversorFecha.FechaCalendarioArgentina(DateTime.UtcNow);
-            var voluntarias = db.VOLUNTARIA.Where(v => v.FechaFin == null)
+            var voluntarias = db.VOLUNTARIA.Where(v => v.FechaFin == null && (v.Estado == null || v.Estado.nombre != "Eliminado"))
                 .Select(v => new { v.IdVoluntaria, v.Nombre, v.Apellido })
                 .ToList();
             var ultimas = db.ASISTENCIA.Where(a => a.IdVoluntaria != null && a.FechaHoraIngreso != null)
@@ -472,7 +472,7 @@ namespace ResimamisBackend.Negocio
             {
                 // "El que menos": también cuentan los internados que no recibieron ningún abrazo.
                 // Solo internados: un egresado con pocos abrazos no le sirve a la coordinadora.
-                var internados = db.BEBE.Where(b => b.FechaSalida == null).Select(b => b.ID).ToList();
+                var internados = db.BEBE.Where(b => b.FechaSalida == null && (b.Estado == null || b.Estado.nombre != "Eliminado")).Select(b => b.ID).ToList();
                 var conAbrazos = todos.Select(t => t.idBebe).ToHashSet();
                 todos = todos.Where(t => internados.Contains(t.idBebe)).ToList();
                 todos.AddRange(internados.Where(id => !conAbrazos.Contains(id)).Select(id => new { idBebe = id, abrazos = 0 }));
