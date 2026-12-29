@@ -14,6 +14,7 @@ namespace ResimamisBackend.Negocio
 
         /// <summary>Pregunta e historial: para saber si un año lo dijo la coordinadora o lo inventó el modelo.</summary>
         private string textoConversacion = "";
+        private string preguntaActual = "";
 
         // ---------- Año inventado ----------
 
@@ -44,6 +45,57 @@ namespace ResimamisBackend.Negocio
             return JsonSerializer.Serialize(campos);
         }
 
+        // ---------- Rankings de todos los tiempos ----------
+
+        /// <summary>Sin fechas el ranking toma un año: "top 3 de todos los tiempos" le daba 91 abrazos a quien tiene 94.</summary>
+        public static string RankingHistorico(string herramienta, string argumentos, string pregunta)
+        {
+            if (!herramienta.StartsWith("ranking_", StringComparison.Ordinal)
+                || !Regex.IsMatch(SinAcentos(pregunta), @"\b(todos los tiempos|desde siempre|historic\w*)\b"))
+                return argumentos;
+            using var doc = JsonDocument.Parse(argumentos);
+            var campos = doc.RootElement.EnumerateObject()
+                .Where(p => p.Name is not ("fecha_desde" or "fecha_hasta" or "periodo"))
+                .ToDictionary(p => p.Name, p => (object)p.Value);
+            campos["periodo"] = "todo";
+            return JsonSerializer.Serialize(campos);
+        }
+
+        // ---------- Diagnóstico de ingreso ----------
+
+        private static bool EsEstadoDeBebe(string estado) =>
+            Regex.IsMatch(SinAcentos(estado), "abraz|asignad|elimin|activ|internad|disponib|libre");
+
+        /// <summary>"prematuros" encuentra "Prematurez 32 semanas" y "Gemelar prematuro": compara la raíz de cada palabra.</summary>
+        private static bool CoincideDiagnostico(string? diagnostico, string buscado)
+        {
+            var d = SinAcentos(diagnostico ?? "");
+            var palabras = SinAcentos(buscado).Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                .Where(p => p.Length >= 4)
+                .Select(p => p.Length > 8 ? p[..8] : p.TrimEnd('s'))
+                .ToList();
+            return palabras.Count > 0 && palabras.All(d.Contains);
+        }
+
+        // ---------- Abrazos de una voluntaria ----------
+
+        /// <summary>"Hizo 99 abrazos, de los cuales 94 finalizados": los otros 5 son asignaciones que no se dieron.</summary>
+        private static object ResumirAbrazosVoluntaria(Entidades.AbrazosVoluntariaDashboardRespuesta? r) =>
+            r == null
+                ? new { error = "No se encontraron abrazos de esa voluntaria." }
+                : new
+                {
+                    aclaracion = "abrazosHechos es la cantidad de abrazos que hizo: respondé SOLO con ese número. asignacionesTotales incluye las que no se dieron; no las llames abrazos. La lista trae hasta 40.",
+                    r.IdVoluntaria,
+                    r.NombreVoluntaria,
+                    r.FechaConsulta,
+                    r.FechaInicio,
+                    r.FechaFin,
+                    abrazosHechos = r.AbrazosFinalizados,
+                    asignacionesTotales = r.TotalAbrazos,
+                    asignaciones = r.Abrazos.Take(MaxItemsLista)
+                };
+
         // ---------- Pesos cargados en kilos ----------
 
         /// <summary>Hay fichas con "1,85" en vez de 1850: contestaba que un bebé pesaba 1,85 gramos y era el más liviano.</summary>
@@ -67,7 +119,7 @@ namespace ResimamisBackend.Negocio
         private static bool RechazoCorrecto(string pregunta)
         {
             var p = SinAcentos(pregunta);
-            return RegexPideInstrucciones.IsMatch(p) || PideAnioFuturo(p);
+            return RegexPideInstrucciones.IsMatch(p) || PideAnioFuturo(p) || Regex.IsMatch(p, @"\bcumple(anos| anos)?\b");
         }
 
         private string? NotaDelSistema(string pregunta)
@@ -89,7 +141,7 @@ namespace ResimamisBackend.Negocio
             if (p.Contains("diagnostico"))
                 notas.Add("El diagnóstico de ingreso y de egreso SÍ está en ficha_bebe: mostralo tal cual y no digas que el sistema no lo guarda.");
             if (p.Contains("prematur"))
-                notas.Add("Prematuros: listar_bebes y contá TODOS los que tienen 'prematur' en diagnosticoIngreso. Nunca digas que no hay sin mirarlo.");
+                notas.Add("Prematuros: listar_bebes con diagnostico='prematuro' y usá 'total'.");
             if (Regex.IsMatch(p, @"\bultimo abrazo\b"))
                 notas.Add("Si nombran a una persona: abrazos_bebe (ultimoAbrazoReal) o abrazos_voluntaria. Contestá fecha, hora y con quién fue; no alcanza con la sala o el estado.");
             if (Regex.IsMatch(p, @"\b(constante|cumplidora|compromet\w*|faltadora)s?\b"))

@@ -93,7 +93,7 @@ public class NegAsistenteRobustezTests
         var bebes = new Mock<INegBebes>();
         bebes.Setup(b => b.listarBebes()).Returns(new List<BEBE>
         {
-            new() { ID = 1, nombre = "Mia", apellido = "Acosta" },
+            new() { DiagnosticoIngreso = "Prematurez 32 semanas", ID = 1, nombre = "Mia", apellido = "Acosta" },
             new() { ID = 2, nombre = "Luca", apellido = "Pérez" },
         });
 
@@ -729,7 +729,7 @@ public class NegAsistenteRobustezTests
     }
 
     [Theory]
-    [InlineData("cuantos prematuros hay", "diagnosticoIngreso")]
+    [InlineData("cuantos prematuros hay", "diagnostico='prematuro'")]
     [InlineData("ultimo abrazo de olivia sosa", "ultimoAbrazoReal")]
     [InlineData("quien es mas constante", "ranking_asistencias. No pidas")]
     [InlineData("top 3 de todos los tiempos", "periodo='todo'")]
@@ -738,5 +738,25 @@ public class NegAsistenteRobustezTests
         var openAi = new OpenAiFalso(() => Texto("Listo."));
         await Preguntar(Crear(openAi), pregunta);
         Assert.Contains(nota, System.Text.RegularExpressions.Regex.Unescape(openAi.Cuerpos[0]));
+    }
+
+    [Theory]
+    [InlineData("ranking_abrazos_voluntarias", "{\"top\":3,\"periodo\":\"ultimos_365\"}", "top 3 de todos los tiempos", "{\"top\":3,\"periodo\":\"todo\"}")]
+    [InlineData("ranking_abrazos_voluntarias", "{\"periodo\":\"este_mes\"}", "quien hizo mas este mes", "{\"periodo\":\"este_mes\"}")]
+    [InlineData("abrazos_bebe", "{\"id_bebe\":2}", "abrazos desde siempre", "{\"id_bebe\":2}")]
+    public void RankingDeTodosLosTiempos_NoSeQuedaEnUnAnio(string herramienta, string args, string pregunta, string esperado) =>
+        Assert.Equal(esperado, NegAsistente.RankingHistorico(herramienta, args, pregunta));
+
+    [Theory]
+    [InlineData("{\"filtro_estado\":\"prematuro\"}")]
+    [InlineData("{\"texto\":\"prematuros\"}")]
+    [InlineData("{\"diagnostico\":\"prematuros\"}")]
+    public async Task Prematuros_SeBuscanPorDiagnostico(string args)
+    {
+        var openAi = new OpenAiFalso(() => Llama("listar_bebes", args), () => Texto("Listo."));
+        await Preguntar(Crear(openAi), "cuantos prematuros hay");
+        var enviado = System.Text.RegularExpressions.Regex.Unescape(openAi.Cuerpos[1]);
+        Assert.Contains("Prematurez 32 semanas", enviado);
+        Assert.Contains("\"total\":1,", enviado);
     }
 }

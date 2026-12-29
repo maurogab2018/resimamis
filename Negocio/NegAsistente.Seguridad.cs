@@ -26,6 +26,7 @@ namespace ResimamisBackend.Negocio
             try
             {
                 argumentos = CorregirAnioInventado(NormalizarArgumentos(argumentosCrudos), textoConversacion, HoyArgentina().ToDateTime(TimeOnly.MinValue));
+                argumentos = RankingHistorico(nombre, argumentos, preguntaActual);
             }
             catch (JsonException)
             {

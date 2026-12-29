@@ -361,6 +361,7 @@ namespace ResimamisBackend.Negocio
                 };
                 AgregarHistorial(mensajes, historial);
                 mensajes.Add(new OpenAiMessage { Role = "user", Content = pregunta });
+                preguntaActual = pregunta;
                 textoConversacion = pregunta + "\n" + string.Join("\n", historial?.Select(m => m.Contenido) ?? Enumerable.Empty<string>());
                 foreach (var nota in new[] { NotaDeIntencion(pregunta), NotaDelSistema(pregunta) })
                     if (nota != null)
@@ -1057,6 +1058,7 @@ namespace ResimamisBackend.Negocio
                             filtro_estado = new { type = "string", description = "Estado del bebé, ej. Sin abrazar / Asignado / Abrazado." },
                             filtro_sala = new { type = "string", description = "Nombre o parte del nombre de la sala." },
                             texto = new { type = "string", description = "Nombre o apellido opcional." },
+                            diagnostico = new { type = "string", description = "Palabra del diagnóstico de ingreso, ej. prematuro, ictericia, bajo peso." },
                             peso_nacimiento_menor_a = new { type = "integer", description = "Solo bebés que nacieron con MENOS de estos gramos (ej. 1500). Cada bebé trae pesoNacimientoGramos." }
                         }
                     }
@@ -1507,11 +1509,11 @@ namespace ResimamisBackend.Negocio
 
             var hoy = LeerBool(args, "hoy") == true;
             if (hoy)
-                return negDashboard.ObtenerAbrazosVoluntariaHoy(idVoluntaria.Value);
+                return ResumirAbrazosVoluntaria(negDashboard.ObtenerAbrazosVoluntariaHoy(idVoluntaria.Value));
 
             var desde = DesdeOpcional(args);
             var hasta = HastaOpcional(args);
-            return negDashboard.ObtenerAbrazosVoluntariaHistorial(idVoluntaria.Value, desde, hasta);
+            return ResumirAbrazosVoluntaria(negDashboard.ObtenerAbrazosVoluntariaHistorial(idVoluntaria.Value, desde, hasta));
         }
 
         private List<object> BuscarVoluntarias(string? texto)
@@ -1633,6 +1635,8 @@ namespace ResimamisBackend.Negocio
                 pesoNacimientoGramos = Gramos(b.PesoNacimiento),
                 fechaIngresoNeo = b.FechaIngresoNEO,
                 diagnosticoIngreso = b.DiagnosticoIngreso,
+                tieneMadreCargada = b.IdMadre != null,
+                madre = b.Madre == null ? null : $"{b.Madre.Nombre} {b.Madre.Apellido}".Trim(),
                 fechaSalida = b.FechaSalida
             };
 
@@ -1727,6 +1731,12 @@ namespace ResimamisBackend.Negocio
             var estado = (LeerString(args, "filtro_estado") ?? LeerString(args, "filtroEstado") ?? "").Trim();
             var sala = (LeerString(args, "filtro_sala") ?? LeerString(args, "filtroSala") ?? "").Trim();
             var texto = (LeerString(args, "texto") ?? "").Trim();
+            var diagnostico = (LeerString(args, "diagnostico") ?? "").Trim();
+            // "prematuros" llegaba como estado o como nombre: daba lista vacía y contestaba "no hay".
+            if (estado.Length > 0 && !EsEstadoDeBebe(estado))
+                (diagnostico, estado) = (diagnostico.Length > 0 ? diagnostico : estado, "");
+            if (SinAcentos(texto).Contains("prematur"))
+                (diagnostico, texto) = (texto, "");
 
             IEnumerable<BEBE> q = negBebes.listarBebes() ?? new List<BEBE>();
             if (!string.IsNullOrWhiteSpace(estado))
@@ -1760,6 +1770,8 @@ namespace ResimamisBackend.Negocio
             {
                 q = q.Where(b => CoincidePersona(b.nombre, b.apellido, texto));
             }
+            if (diagnostico.Length > 0)
+                q = q.Where(b => CoincideDiagnostico(b.DiagnosticoIngreso, diagnostico)).ToList();
             var pesoMax = LeerInt(args, "peso_nacimiento_menor_a");
             if (pesoMax is > 0)
                 q = q.Where(b => b.PesoNacimiento.HasValue && b.PesoNacimiento.Value < pesoMax.Value);
@@ -1777,6 +1789,7 @@ namespace ResimamisBackend.Negocio
                 criterio = "bebes_activos",
                 aclaracion = "Bebés internados hoy (sin fecha de salida y no eliminados). 'total' es la cantidad real; la lista muestra hasta 40.",
                 filtroEstado = string.IsNullOrWhiteSpace(estado) ? null : estado,
+                filtroDiagnostico = diagnostico.Length > 0 ? diagnostico : null,
                 filtroSala = string.IsNullOrWhiteSpace(sala) ? null : sala,
                 total = filtrados.Count,
                 mostrados = items.Count,
