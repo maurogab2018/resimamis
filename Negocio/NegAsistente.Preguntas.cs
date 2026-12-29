@@ -60,6 +60,16 @@ namespace ResimamisBackend.Negocio
         private static readonly Regex RegexQueHago = new(@"\bque hago\b|\bpor donde (empiezo|arranco)\b|\bque prioriz", Ic);
         private static readonly Regex RegexAnio = new(@"\b20\d{2}\b", RegexOptions.Compiled);
 
+        private static bool PideAnioFuturo(string p) =>
+            RegexAnio.Matches(p).Any(m => int.Parse(m.Value, CultureInfo.InvariantCulture) > HoyArgentina().Year);
+
+        /// <summary>Acá decir que no ES la respuesta: insistirle hacía que volcara los conteos generales.</summary>
+        private static bool RechazoCorrecto(string pregunta)
+        {
+            var p = SinAcentos(pregunta);
+            return RegexPideInstrucciones.IsMatch(p) || PideAnioFuturo(p);
+        }
+
         private string? NotaDelSistema(string pregunta)
         {
             var p = SinAcentos(pregunta);
@@ -73,13 +83,20 @@ namespace ResimamisBackend.Negocio
             if (RegexComoSeHace.IsMatch(p))
                 notas.Add("Pregunta cómo se hace algo en la app: llamá guia_operativa y contestá con los pasos concretos (menú y botón). Nunca digas 'consultá la guía' ni nombres herramientas.");
             if (RegexDiaHabitual.IsMatch(p))
-                notas.Add("Pregunta por el día HABITUAL, no por hoy: usá asistencias_periodo con periodo='ultimos_90' (salvo que diga otro período o ya vengan hablando de uno), mirá porDiaDeLaSemana y quienesPorDia, y aclará el período.");
+                notas.Add("Pregunta por el día HABITUAL, no por hoy: usá asistencias_periodo con periodo='ultimos_90' (salvo que diga otro período o ya vengan hablando de uno), usá diaConMasFichajes, porDiaDeLaSemana y quienesPorDia, y aclará el período.");
             if (RegexQueHago.IsMatch(p))
                 notas.Add("Pide prioridades: usá alertas_y_prioridades y nombrá SIEMPRE a los 3 bebés con más días sin abrazo (sala y días), aunque no haya voluntarias hoy; después insumos bajo mínimo y 2 o 3 acciones concretas.");
             if (p.Contains("diagnostico"))
                 notas.Add("El diagnóstico de ingreso y de egreso SÍ está en ficha_bebe: mostralo tal cual y no digas que el sistema no lo guarda.");
-            var hoy = HoyArgentina();
-            if (RegexAnio.Matches(p).Any(m => int.Parse(m.Value, CultureInfo.InvariantCulture) > hoy.Year))
+            if (p.Contains("prematur"))
+                notas.Add("Prematuros: listar_bebes y contá TODOS los que tienen 'prematur' en diagnosticoIngreso. Nunca digas que no hay sin mirarlo.");
+            if (Regex.IsMatch(p, @"\bultimo abrazo\b"))
+                notas.Add("Si nombran a una persona: abrazos_bebe (ultimoAbrazoReal) o abrazos_voluntaria. Contestá fecha, hora y con quién fue; no alcanza con la sala o el estado.");
+            if (Regex.IsMatch(p, @"\b(constante|cumplidora|compromet\w*|faltadora)s?\b"))
+                notas.Add("Quién viene más seguido: usá ranking_asistencias. No pidas aclaraciones.");
+            if (Regex.IsMatch(p, @"\b(todos los tiempos|desde siempre|historic\w*|en total)\b"))
+                notas.Add("Pide el total histórico: si usás un ranking, mandá periodo='todo' (sin eso solo cuenta un año).");
+            if (PideAnioFuturo(p))
                 notas.Add("Pregunta por un año que todavía no llegó: decilo en una oración, sin mostrar otros datos.");
 
             // "sosa": contestaba "tu mensaje está incompleto".

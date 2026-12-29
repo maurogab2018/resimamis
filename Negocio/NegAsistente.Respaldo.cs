@@ -314,7 +314,7 @@ namespace ResimamisBackend.Negocio
             {
                 var (inicioUtc, finUtc) = NegConversorFecha.RangoFechasArgentinaEnUtc(desde, hasta);
                 finalizados = db.ASIGNACION
-                    .Where(a => a.idBebe != null && a.fechaHoraInicio != null && a.fechaHoraFin != null && !a.cierreAutomatico
+                    .Where(a => a.idBebe != null && a.fechaHoraInicio != null && a.fechaHoraFin != null && !a.cierreAutomatico && !db.ESTADO.Any(e => e.idEstado == a.idEstado && e.nombre == "Eliminado")
                                 && a.fechaHoraFin >= inicioUtc && a.fechaHoraFin < finUtc)
                     .Select(a => a.fechaHoraFin!.Value)
                     .ToList()
@@ -356,7 +356,7 @@ namespace ResimamisBackend.Negocio
             var d = desde.Date;
             var h = hasta.Date.AddDays(1);
             var ingresados = db.BEBE
-                .Where(b => b.FechaIngresoNEO >= d && b.FechaIngresoNEO < h)
+                .Where(b => b.FechaIngresoNEO >= d && b.FechaIngresoNEO < h && (b.FechaSalida != null || b.Estado == null || b.Estado.nombre != "Eliminado"))
                 .Select(b => new { idBebe = b.ID, nombre = ((b.nombre ?? "") + " " + (b.apellido ?? "")).Trim(), fechaIngreso = b.FechaIngresoNEO, sala = b.Sala != null ? b.Sala.Nombre : null, yaEgreso = b.FechaSalida != null })
                 .OrderBy(b => b.fechaIngreso)
                 .ToList();
@@ -386,7 +386,7 @@ namespace ResimamisBackend.Negocio
         {
             var (inicioUtc, finUtc) = NegConversorFecha.RangoFechasArgentinaEnUtc(desde, hasta);
             var lista = db.ASIGNACION
-                .Where(a => a.idTarea != null && a.fechaHoraAsignacion >= inicioUtc && a.fechaHoraAsignacion < finUtc)
+                .Where(a => a.idTarea != null && !db.ESTADO.Any(e => e.idEstado == a.idEstado && e.nombre == "Eliminado") && a.fechaHoraAsignacion >= inicioUtc && a.fechaHoraAsignacion < finUtc)
                 .Select(a => new
                 {
                     a.idAsignacion,
@@ -423,7 +423,7 @@ namespace ResimamisBackend.Negocio
             var voluntarias = db.VOLUNTARIA.Where(v => v.FechaFin == null && (v.Estado == null || v.Estado.nombre != "Eliminado"))
                 .Select(v => new { v.IdVoluntaria, v.Nombre, v.Apellido })
                 .ToList();
-            var ultimas = db.ASISTENCIA.Where(a => a.IdVoluntaria != null && a.FechaHoraIngreso != null)
+            var ultimas = db.ASISTENCIA.Where(a => a.IdVoluntaria != null && a.FechaHoraIngreso != null && (a.Estado == null || a.Estado.nombre != "Eliminado"))
                 .GroupBy(a => a.IdVoluntaria!.Value)
                 .Select(g => new { id = g.Key, ultima = g.Max(a => a.FechaHoraIngreso!.Value) })
                 .ToList()
@@ -463,7 +463,7 @@ namespace ResimamisBackend.Negocio
 
             var menos = PideMenos(args);
             var todos = db.ASIGNACION
-                .Where(a => a.idBebe != null && a.fechaHoraFin != null && !a.cierreAutomatico
+                .Where(a => a.idBebe != null && a.fechaHoraInicio != null && a.fechaHoraFin != null && !a.cierreAutomatico && !db.ESTADO.Any(e => e.idEstado == a.idEstado && e.nombre == "Eliminado")
                             && a.fechaHoraFin >= desdeUtc && a.fechaHoraFin < hastaUtc)
                 .GroupBy(a => a.idBebe!.Value)
                 .Select(g => new { idBebe = g.Key, abrazos = g.Count() })
@@ -537,7 +537,7 @@ namespace ResimamisBackend.Negocio
                 bebesPorSala = porSala?.PorSala.Select(s => new { sala = s.NombreSala, cantidad = s.CantidadBebes }),
                 bebesHistoricosPorEstado = porEstado?.PorEstado.Select(e => new { estado = e.EstadoBebe, cantidad = e.Cantidad }),
                 bebesHistoricosTotal = porEstado?.TotalBebes,
-                bebesIngresadosEsteMes = Seguro(() => db.BEBE.Count(b => b.FechaIngresoNEO >= inicioMes)),
+                bebesIngresadosEsteMes = Seguro(() => db.BEBE.Count(b => b.FechaIngresoNEO >= inicioMes && (b.FechaSalida != null || b.Estado == null || b.Estado.nombre != "Eliminado"))),
                 bebesEgresadosEsteMes = Seguro(() => db.BEBE.Count(b => b.FechaSalida >= inicioMes)),
                 mesActual = inicioMes.ToString("yyyy-MM"),
                 voluntariasTotal = voluntarias.Count,
@@ -596,7 +596,7 @@ namespace ResimamisBackend.Negocio
         /// obligándolo a usar una herramienta. Saludos sueltos no cuentan.
         /// </summary>
         private static bool SeRindio(string texto, string pregunta) =>
-            !RegexSaludo.IsMatch(pregunta) && (RegexRendicion.IsMatch(texto) || RechazoTemaPropio(texto, pregunta));
+            !RegexSaludo.IsMatch(pregunta) && !RechazoCorrecto(pregunta) && (RegexRendicion.IsMatch(texto) || RechazoTemaPropio(texto, pregunta));
 
         /// <summary>Palabras que solo pueden ser de Resimamis: si aparecen, la pregunta NO es un tema ajeno.</summary>
         private static readonly System.Text.RegularExpressions.Regex RegexTemaResimamis = new(

@@ -1632,6 +1632,7 @@ namespace ResimamisBackend.Negocio
                 pesoActualGramos = Gramos(b.PesoDiaAbrazos ?? b.PesoIngresoNEO ?? b.PesoNacimiento),
                 pesoNacimientoGramos = Gramos(b.PesoNacimiento),
                 fechaIngresoNeo = b.FechaIngresoNEO,
+                diagnosticoIngreso = b.DiagnosticoIngreso,
                 fechaSalida = b.FechaSalida
             };
 
@@ -2004,6 +2005,10 @@ namespace ResimamisBackend.Negocio
                 idVoluntariaFiltro = idVol,
                 totalFichajes = registros.Count,
                 porDiaDeLaSemana = registros.Where(r => r.FechaHoraIngreso.HasValue).GroupBy(r => (int)NegConversorFecha.HoraArgentina(r.FechaHoraIngreso!.Value).DayOfWeek).OrderBy(g => g.Key == 0 ? 7 : g.Key).Select(g => new { dia = DiasSemana[g.Key], fichajes = g.Count(), voluntariasDistintas = g.Select(r => r.IdVoluntaria).Distinct().Count() }).ToList(),
+                // Lo decide el servidor: con lunes 108 y viernes 110 el modelo contestaba lunes.
+                diaConMasFichajes = registros.Where(r => r.FechaHoraIngreso.HasValue)
+                    .GroupBy(r => (int)NegConversorFecha.HoraArgentina(r.FechaHoraIngreso!.Value).DayOfWeek)
+                    .OrderByDescending(g => g.Count()).Select(g => $"{NombresDia[g.Key]} ({g.Count()} fichajes)").FirstOrDefault(),
                 quienesPorDia = idVol is > 0 ? null : QuienesPorDia(registros),
                 totalHorasFichadas = Math.Round(registros.Sum(r => r.DuracionMinutos ?? 0) / 60.0, 1),
                 notaHoras = "totalHorasFichadas suma TODAS las asistencias del período con salida registrada (las que no tienen salida no suman).",
