@@ -867,7 +867,7 @@ namespace ResimamisBackend.Negocio
             Tool("asistencias_hoy", "Lista de fichajes de asistencia de HOY: quién ingresó/salió. No son abrazos."),
             Tool("visitas_hoy", "Visitas familiares de HOY (calendario Argentina): total, bebés visitados y detalle (visitante, familiar, bebé, hora). Usá esta para 'visitas de hoy'."),
             Tool("asignaciones_hoy", "Lista de asignaciones/abrazos del día HOY (bebe, voluntaria, estado, sala). Para detalle del día, no uses solo el contador de coordinacion_hoy."),
-            ToolPeriodo("totales_por_mes", "Abrazos y asistencias MES POR MES, con el mes que más y el que menos tuvo. Para '¿qué mes hubo más abrazos?', '¿en qué mes vinieron más voluntarias?'. Sin período: todo el historial."),
+            ToolPeriodo("totales_por_mes", "Abrazos, asistencias y visitas MES POR MES (sin nombres), con el mes que más y el que menos tuvo. Para '¿qué mes hubo más abrazos?', '¿en qué mes vinieron más voluntarias?'. Sin período: todo el historial."),
             ToolPeriodo("resumen_periodo", "KPIs del período: asignaciones, abrazos finalizados, visitas, promedios."),
             ToolPeriodo("tareas_periodo", "TAREAS asignadas a voluntarias (trabajos sin bebé, menú Tareas) en un período: cuántas, cuáles, quién, terminadas/en curso/pendientes. Para '¿cuántas tareas hay hoy?' usá periodo='hoy'. Es parte de Resimamis."),
             ToolPeriodo("bebes_ingresados_egresados", "Bebés que INGRESARON al NEO, que EGRESARON (alta) y que NACIERON en un período, con nombre, fecha y sala. Para '¿cuántos bebés ingresaron/egresaron este mes y cómo se llaman?'."),
@@ -1805,6 +1805,10 @@ namespace ResimamisBackend.Negocio
                 total = filtrados.Count,
                 mostrados = items.Count,
                 extremosDePeso = ExtremosDePeso(filtrados),
+                nacioUltimo = filtrados.Where(b => b.FechaNacimiento != null).OrderByDescending(b => b.FechaNacimiento).Take(1).Select(MapearBebeBusqueda).FirstOrDefault(),
+                nacioPrimero = filtrados.Where(b => b.FechaNacimiento != null).OrderBy(b => b.FechaNacimiento).Take(1).Select(MapearBebeBusqueda).FirstOrDefault(),
+                pesanMenosQueAlNacer = filtrados.Where(b => Gramos(b.PesoDiaAbrazos ?? b.PesoIngresoNEO) < Gramos(b.PesoNacimiento))
+                    .Select(b => new { idBebe = b.ID, nombre = $"{b.nombre} {b.apellido}".Trim(), alNacer = Gramos(b.PesoNacimiento), ultimoPeso = Gramos(b.PesoDiaAbrazos ?? b.PesoIngresoNEO) }).ToList(),
                 bebes = items
             };
         }
@@ -1816,6 +1820,13 @@ namespace ResimamisBackend.Negocio
             var texto = (LeerString(args, "texto") ?? "").Trim();
 
             var todas = negVoluntaria.listarVoluntarias() ?? new List<VOLUNTARIA>();
+            // "Activa" no es un estado de la base: contestaba "no hay voluntarias activas" habiendo 34.
+            if (System.Text.RegularExpressions.Regex.IsMatch(SinAcentos(estado), @"^(activ|vigente|tod[oa]s)"))
+                estado = "";
+            var conAbrazos = db.ASIGNACION
+                .Where(a => a.idBebe != null && a.fechaHoraInicio != null && a.fechaHoraFin != null && !a.cierreAutomatico
+                            && !db.ESTADO.Any(e => e.idEstado == a.idEstado && e.nombre == "Eliminado"))
+                .Select(a => a.idVoluntaria).Distinct().ToList();
             IEnumerable<VOLUNTARIA> q = todas;
             if (!string.IsNullOrWhiteSpace(estado))
             {
@@ -1855,6 +1866,11 @@ namespace ResimamisBackend.Negocio
                 // "¿Quiénes son las voluntarias nuevas?": las 5 con fecha de inicio más reciente.
                 masRecientes = filtradas.Where(v => v.FechaInicio.Year > 1900)
                     .OrderByDescending(v => v.FechaInicio).Take(5).Select(MapearVoluntariaBusqueda).ToList(),
+                masAntiguas = filtradas.Where(v => v.FechaInicio.Year > 1900)
+                    .OrderBy(v => v.FechaInicio).Take(3).Select(MapearVoluntariaBusqueda).ToList(),
+                totalSinNingunAbrazo = filtradas.Count(v => !conAbrazos.Any(id => id == v.IdVoluntaria)),
+                sinNingunAbrazo = filtradas.Where(v => !conAbrazos.Any(id => id == v.IdVoluntaria)).Take(MaxItemsLista)
+                    .Select(v => $"{v.Nombre} {v.Apellido}".Trim()).ToList(),
                 voluntarias = items
             };
         }
@@ -1988,9 +2004,23 @@ namespace ResimamisBackend.Negocio
         /// <summary>Con las horas ya calculadas: "¿cuántas horas?" se contestaba en minutos.</summary>
         private object DuracionAbrazos(JsonDocument args)
         {
-            var d = negDashboard.ObtenerDuracionAbrazos(DesdeOpcional(args), HastaOpcional(args));
+            var (desde, hasta) = (DesdeOpcional(args), HastaOpcional(args));
+            var d = negDashboard.ObtenerDuracionAbrazos(desde, hasta);
+            var (inicioUtc, finUtc) = NegConversorFecha.RangoFechasArgentinaEnUtc(desde ?? Desde(args, MaxDiasRango), hasta ?? Hasta(args, MaxDiasRango));
+            var porHora = db.ASIGNACION
+                .Where(a => a.idBebe != null && a.fechaHoraInicio != null && a.fechaHoraFin != null && !a.cierreAutomatico
+                            && !db.ESTADO.Any(e => e.idEstado == a.idEstado && e.nombre == "Eliminado")
+                            && a.fechaHoraFin >= inicioUtc && a.fechaHoraFin < finUtc)
+                .Select(a => a.fechaHoraInicio!.Value)
+                .ToList()
+                .GroupBy(f => NegConversorFecha.HoraArgentina(f).Hour)
+                .OrderBy(g => g.Key)
+                .Select(g => new { hora = $"{g.Key:00} a {g.Key + 1:00} h", abrazos = g.Count() })
+                .ToList();
             return new
             {
+                horaConMasAbrazos = porHora.MaxBy(h => h.abrazos),
+                abrazosPorHora = porHora,
                 d.FechaInicio, d.FechaFin, d.CantidadAbrazosFinalizados, d.PromedioMinutos, d.MinimoMinutos, d.MaximoMinutos, d.TotalMinutos,
                 totalHoras = Math.Round(d.TotalMinutos / 60, 1)
             };
@@ -1998,9 +2028,11 @@ namespace ResimamisBackend.Negocio
 
         private object AsistenciasPeriodo(JsonDocument args)
         {
-            var desde = Desde(args);
-            var hasta = Hasta(args);
             var idVol = LeerInt(args, "id_voluntaria") ?? LeerInt(args, "idVoluntaria");
+            // "¿Cuántas veces vino Paula?" contaba solo los últimos 30 días.
+            var dias = idVol is > 0 ? MaxDiasRango : 29;
+            var desde = Desde(args, dias);
+            var hasta = Hasta(args, dias);
             var top = TopLista(args);
 
             var reporte = negAsistencia.ReporteAsistenciaPorPeriodo(desde, hasta);
@@ -2473,6 +2505,7 @@ namespace ResimamisBackend.Negocio
                 ["visitas"] = new
                 {
                     queEs = "Familiar que visita al bebé. No es abrazo ni asistencia.",
+                    comoCargar = "Perfil del bebé → sección Visitas → 'Nueva visita'.",
                     hoy = "visitas_hoy para el día. visitas_bebe para el historial de un bebé. visitas_periodo para un rango."
                 },
                 ["insumos"] = new

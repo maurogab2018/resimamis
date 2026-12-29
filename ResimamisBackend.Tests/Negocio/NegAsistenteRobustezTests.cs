@@ -906,4 +906,43 @@ public class NegAsistenteRobustezTests
         Assert.Equal(2, openAi.Llamadas);
         Assert.DoesNotContain("fallecimientos", r.Respuesta);
     }
+
+    [Theory]
+    [InlineData("quien vino mas en septiembre", "ranking_asistencias")]
+    [InlineData("quien abrazo mas en septiembre", "ranking_abrazos_voluntarias")]
+    [InlineData("en que mes vinieron mas voluntarias", "totales_por_mes")]
+    public void SiPreguntaQuien_NoVanTotalesPorMes(string pregunta, string esperado) =>
+        Assert.Equal(esperado, NegAsistente.PersonasEnVezDeMeses("totales_por_mes", pregunta));
+
+    [Theory]
+    [InlineData("quien es la voluntaria mas nueva", "masRecientes")]
+    [InlineData("que voluntarias entraron en diciembre", "fechaInicio")]
+    [InlineData("cuantas voluntarias no tienen abrazos", "totalSinNingunAbrazo")]
+    [InlineData("quien visito a Santino", "visitas_bebe SIN")]
+    [InlineData("cual es el recien nacido mas nuevo", "nacioUltimo")]
+    [InlineData("que bebes bajaron de peso", "pesanMenosQueAlNacer")]
+    [InlineData("promedio de peso al nacer de los internados", "promedioAlNacer")]
+    [InlineData("a que hora se abraza mas", "horaConMasAbrazos")]
+    [InlineData("cuantos minutos dura un abrazo", "duracion_abrazos y")]
+    [InlineData("que significa sin abrazar", "NO significa que nunca")]
+    [InlineData("como cambio la clave", "Mi perfil")]
+    [InlineData("cuanto es 25 por 4", "Es una cuenta")]
+    public async Task NotasDeLaCuartaTanda(string pregunta, string nota)
+    {
+        var openAi = new OpenAiFalso(() => Texto("Listo."));
+        await Preguntar(Crear(openAi), pregunta);
+        Assert.Contains(nota, System.Text.RegularExpressions.Regex.Unescape(openAi.Cuerpos[0]));
+    }
+
+    [Fact]
+    public async Task ListarBebes_TraeEdadesPromedioYBajasDePeso()
+    {
+        var openAi = new OpenAiFalso(() => Llama("listar_bebes", "{}"), () => Texto("Listo."));
+        await Preguntar(ConBebes(openAi), "bebes");
+        var enviado = System.Text.RegularExpressions.Regex.Unescape(openAi.Cuerpos[1]);
+        Assert.Contains("\"nacioUltimo\":{\"idBebe\":4,", enviado);
+        Assert.Contains("\"nacioPrimero\":{\"idBebe\":2,", enviado);
+        Assert.Contains("\"promedioAlNacer\":1485", enviado);
+        Assert.Contains("\"pesanMenosQueAlNacer\":[{\"idBebe\":1,", enviado);
+    }
 }
