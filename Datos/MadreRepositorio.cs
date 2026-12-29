@@ -43,7 +43,7 @@ namespace ResimamisBackend.Datos
 
         public bool registrarMadre(MADRE madre)
         {
-            var existeMadre = db.MADRE.FirstOrDefault(m => m.Dni == madre.Dni);
+            var existeMadre = QueryMadresVisibles().FirstOrDefault(m => m.Dni == madre.Dni);
             if (existeMadre != null)
                 throw new ApplicationException(
                     $"Madre existente con ese Dni (id {existeMadre.IdMadre}). Para otro bebé de la misma madre, registralo asociándolo a la madre existente.");
@@ -62,9 +62,43 @@ namespace ResimamisBackend.Datos
                 }
             }
 
-            db.MADRE.Add(madre);
+            // Ya no hay una activa con ese DNI: si aparece, es una dada de baja que vuelve.
+            var dadaDeBaja = db.MADRE
+                .Where(m => m.Dni == madre.Dni)
+                .OrderByDescending(m => m.IdMadre)
+                .FirstOrDefault();
+            if (dadaDeBaja != null)
+                ReactivarMadre(dadaDeBaja, madre);
+            else
+                db.MADRE.Add(madre);
             db.SaveChanges();
             return true;
+        }
+
+        /// <summary>
+        /// Reutiliza la ficha dada de baja con los datos nuevos, así la madre no queda duplicada ni
+        /// sus bebés repartidos entre dos fichas. Los bebés anteriores no se tocan.
+        /// </summary>
+        private void ReactivarMadre(MADRE ficha, MADRE datos)
+        {
+            ficha.Nombre = datos.Nombre;
+            ficha.Apellido = datos.Apellido;
+            ficha.FechaNacimiento = datos.FechaNacimiento;
+            ficha.Localidad = datos.Localidad;
+            ficha.EstadoCivil = datos.EstadoCivil;
+            ficha.CantidadHijos = datos.CantidadHijos;
+            ficha.MotivoAbrazo = datos.MotivoAbrazo;
+            ficha.Celular = datos.Celular;
+            ficha.Estado = true;
+            ficha.IdEstado = null; // igual que un alta nueva
+
+            datos.IdMadre = ficha.IdMadre; // el historial se registra con este id
+            foreach (var bebe in datos.Bebe ?? new List<BEBE>())
+            {
+                bebe.Madre = null;
+                bebe.IdMadre = ficha.IdMadre;
+                db.BEBE.Add(bebe);
+            }
         }
 
         public MADRE consultarMadre(int Dni)

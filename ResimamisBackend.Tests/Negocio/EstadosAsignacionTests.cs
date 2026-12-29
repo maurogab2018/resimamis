@@ -246,6 +246,30 @@ public class EstadosAsignacionTests
     }
 
     [Fact]
+    public void ActividadDeQuienVolvio_QuedaASuNombreNuevo()
+    {
+        // Usuario 1 (viejo, eliminado) y 4 (nuevo) comparten DNI y apuntan a fichas distintas.
+        db.VOLUNTARIA.Add(new VOLUNTARIA { IdVoluntaria = 4, Dni = 1, Nombre = "Nueva", Apellido = "Ficha", Mail = "n@test.com", IdEstado = estados["Voluntarias.Disponible"] });
+        db.USUARIO.Single(u => u.IdUsuario == 1).idEstado = estados["Usuarios.Eliminado"];
+        db.USUARIO.Add(new USUARIO { IdUsuario = 4, Dni = 1, IdVoluntaria = 4, Contrasena = "x", idEstado = estados["Usuarios.Creado"] });
+        db.SaveChanges();
+        db.ChangeTracker.Clear();
+        var http = new Microsoft.AspNetCore.Http.HttpContextAccessor
+        {
+            HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext
+            {
+                User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+                    new[] { new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.NameIdentifier, "1") }))
+            }
+        };
+
+        new NegRegistroActividad(db, Est(), http, Mock.Of<Microsoft.Extensions.Logging.ILogger<NegRegistroActividad>>())
+            .Registrar(TiposMovimientoActividad.Alta, TiposRegistroActividad.Bebe, 10, "x");
+
+        Assert.Equal(4, db.REGISTROACTIVIDAD.Single().idVoluntariaResponsable);
+    }
+
+    [Fact]
     public void VoluntariaDadaDeBaja_NoEntraNiSigueConSuSesion()
     {
         Assert.True(Usuarios().EsSesionOperativaPorDni(1));

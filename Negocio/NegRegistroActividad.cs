@@ -111,8 +111,11 @@ namespace ResimamisBackend.Negocio
             if (!int.TryParse(claim, out var dni) || dni <= 0)
                 return (null, null);
 
+            // Puede haber un acceso viejo dado de baja con el mismo DNI: vale el activo más nuevo.
             var idVoluntaria = db.USUARIO.AsNoTracking()
                 .Where(u => u.Dni == dni)
+                .OrderBy(u => u.Estado != null && u.Estado.nombre == "Eliminado" ? 1 : 0)
+                .ThenByDescending(u => u.IdUsuario)
                 .Select(u => (int?)u.IdVoluntaria)
                 .FirstOrDefault();
             var voluntaria = db.VOLUNTARIA.AsNoTracking()
